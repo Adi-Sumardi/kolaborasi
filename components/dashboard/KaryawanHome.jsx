@@ -63,7 +63,7 @@ export default function KaryawanHome({ user, onNavigate }) {
                 </p>
               )}
               {data.jobs.list.map((j) => (
-                <NavLink key={j.id} to="jobdesk" onNavigate={onNavigate} className="block rounded-lg hover:bg-[#FBFAF7]">
+                <NavLink key={j.id} to="jobdesk" sub={j.id} onNavigate={onNavigate} className="block rounded-lg hover:bg-[#FBFAF7]">
                   <Row>
                     <Chip tone={STATUS[j.status]?.tone}>{STATUS[j.status]?.label || j.status}</Chip>
                     <div className="min-w-0 flex-1">

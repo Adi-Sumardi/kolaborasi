@@ -10,6 +10,7 @@ import { rateLimitMiddleware, getClientIP } from '@/lib/rateLimit';
 import { sendSubmissionNotificationEmail } from '@/lib/emailService';
 import { getVapidPublicKey, sendPushNotification, sendBulkPushNotifications } from '@/lib/push-notifications';
 import { buildDashboard } from '@/lib/dashboard';
+import { listWork } from '@/lib/work';
 import { taskDeadline, lateness } from '@/lib/task-deadline-rule';
 import fs from 'fs/promises';
 import path from 'path';
@@ -717,6 +718,14 @@ async function handleCreateJobdesk(request) {
       );
     }
 
+    // Karyawan hanya boleh membuat pekerjaan untuk dirinya sendiri
+    if (user.role === 'karyawan' && (assignedTo.length !== 1 || assignedTo[0] !== user.userId)) {
+      return NextResponse.json(
+        { error: 'Karyawan hanya dapat membuat pekerjaan untuk dirinya sendiri' },
+        { status: 403 }
+      );
+    }
+
     // Use transaction to create jobdesk and assignments
     const jobdesk = await transaction(async (client) => {
       let finalClientId = clientId || null;
@@ -858,6 +867,8 @@ async function handleBulkCreateJobdesks(request) {
         } = job;
 
         if (!title || !assignedTo || assignedTo.length === 0) continue;
+        // Karyawan hanya boleh membuat pekerjaan untuk dirinya sendiri
+        if (user.role === 'karyawan' && (assignedTo.length !== 1 || assignedTo[0] !== user.userId)) continue;
 
         const jobdeskResult = await client.query(
           `INSERT INTO jobdesks (title, description, status, priority, due_date, submission_link, created_by, client_id, period_month, period_year, task_types, rekap_laporan_deadline)
@@ -1014,7 +1025,8 @@ async function handleUpdateJobdesk(request, jobdeskId) {
     }
 
     const body = await request.json();
-    const { title, description, assignedTo, dueDate, priority, status, submissionLink } = body;
+    const { title, description, assignedTo, dueDate, priority, status, submissionLink,
+      clientId, periodMonth, periodYear, taskTypes, rekapLaporanDeadline } = body;
 
     // Check if jobdesk exists
     const existingResult = await query(
@@ -1076,6 +1088,27 @@ async function handleUpdateJobdesk(request, jobdeskId) {
     if (submissionLink !== undefined) {
       updates.push(`submission_link = $${paramIndex++}`);
       values.push(submissionLink || null);
+    }
+    // Klien, periode, jenis tugas — sebelumnya tidak bisa diubah setelah dibuat
+    if (clientId !== undefined) {
+      updates.push(`client_id = $${paramIndex++}`);
+      values.push(clientId || null);
+    }
+    if (periodMonth !== undefined && periodYear !== undefined) {
+      const m = parseInt(periodMonth), y = parseInt(periodYear);
+      if (m >= 1 && m <= 12 && y >= 2000 && y <= 2100) {
+        updates.push(`period_month = $${paramIndex++}`, `period_year = $${paramIndex++}`);
+        values.push(m, y);
+      }
+    }
+    if (Array.isArray(taskTypes)) {
+      const VALID = ['pph_21', 'pph_unifikasi', 'pph_25', 'ppn', 'pph_badan', 'pph_05', 'rekap_laporan', 'laporan_tahunan', 'billing_klien'];
+      updates.push(`task_types = $${paramIndex++}`);
+      values.push(taskTypes.filter(t => VALID.includes(t)));
+    }
+    if (rekapLaporanDeadline !== undefined) {
+      updates.push(`rekap_laporan_deadline = $${paramIndex++}`);
+      values.push(rekapLaporanDeadline || null);
     }
 
     if (updates.length > 0) {
@@ -5957,6 +5990,28 @@ async function handleGetMonitorCode(request, userId) {
   }
 }
 
+// Daftar pekerjaan untuk halaman Pekerjaan (lihat lib/work.js)
+// GET /api/work?status=open|overdue|pending|in_progress|completed|all
+//               &periodMonth=&periodYear=&assignee=&search=
+async function handleListWork(request) {
+  try {
+    const user = verifyToken(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const sp = new URL(request.url).searchParams;
+    const q = {
+      status: sp.get('status') || 'open',
+      periodMonth: parseInt(sp.get('periodMonth')) || null,
+      periodYear: parseInt(sp.get('periodYear')) || null,
+      assignee: /^[0-9a-f-]{36}$/i.test(sp.get('assignee') || '') ? sp.get('assignee') : null,
+      search: (sp.get('search') || '').trim().slice(0, 100) || null,
+    };
+    return NextResponse.json(await listWork(user, q));
+  } catch (error) {
+    console.error('List work error:', error);
+    return NextResponse.json({ error: 'Gagal memuat daftar pekerjaan' }, { status: 500 });
+  }
+}
+
 // Data beranda sesuai peran (lihat lib/dashboard.js)
 async function handleGetDashboard(request) {
   try {
@@ -7119,6 +7174,7 @@ export async function GET(request, { params }) {
     if (path === 'monitor/sessions') return handleGetMonitorSessions(request);
     if (path === 'monitor/app-activity') return handleGetAppActivity(request);
     if (path === 'dashboard') return handleGetDashboard(request);
+    if (path === 'work') return handleListWork(request);
 
     // Work Sessions
     if (path === 'work-sessions') return handleGetWorkSessions(request);
