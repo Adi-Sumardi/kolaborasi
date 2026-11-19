@@ -115,3 +115,6 @@ public/downloads/*.yml
 # Kalau .yml ikut ter-commit tapi installer-nya tidak, electron-updater di
 # karyawan akan menunjuk ke file yang tidak ada di server.
 electron-app/dist/
+
+# Kredensial server (IP, user, password, path .pem) — jangan pernah ter-commit
+docs/secret.md
