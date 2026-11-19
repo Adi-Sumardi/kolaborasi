@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { kpiV2API, userAPI, jobdeskAPI } from '@/lib/api';
+import { GRADES, POINT_RULES, SP_THRESHOLD, WATCH_THRESHOLD, kpiBreakdown } from '@/lib/kpi-rules';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
@@ -30,6 +31,10 @@ const MONTHS = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
 ];
+
+// Escape teks sebelum disisipkan ke HTML laporan cetak (document.write) — nama
+// karyawan/klien tidak boleh bisa menyisipkan tag/script ke jendela cetak.
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 export default function KPIPageV2({ user }) {
   const [kpiData, setKpiData] = useState([]);
@@ -144,6 +149,15 @@ export default function KPIPageV2({ user }) {
     return 'text-red-600';
   };
 
+  // Angka ringkasan dihitung dari data KPI yang tampil. Endpoint summary lama
+  // membaca tabel tax_periods yang kosong sehingga selalu menampilkan 0.
+  const teamStats = {
+    activeEmployees: kpiData.filter((k) => k.totalJobdesks > 0).length,
+    clients: kpiData.reduce((s, k) => s + (k.totalClients || 0), 0),
+    warnings: summary?.issues?.warningLetters ?? kpiData.reduce((s, k) => s + (k.totalWarnings || 0), 0),
+    sp2dk: summary?.issues?.sp2dkNotices ?? 0,
+  };
+
   const getGradeFullDescription = (grade) => {
     switch (grade) {
       case 'A': return 'A: 90-100 (Sangat Baik)';
@@ -182,12 +196,12 @@ export default function KPIPageV2({ user }) {
 
     const tableRows = kpiData.map(kpi => `
       <tr>
-        <td>${kpi.userName}</td>
-        <td>${kpi.divisionName || '-'}</td>
+        <td>${esc(kpi.userName)}</td>
+        <td>${esc(kpi.divisionName || '-')}</td>
         <td style="text-align: center;">${kpi.totalClients}</td>
-        <td style="text-align: center;">${kpi.kpiHasilKinerja}</td>
-        <td style="text-align: center;">${kpi.kpiEfektivitasWaktu}</td>
-        <td style="text-align: center; font-weight: bold;">${kpi.overallKpi}</td>
+        ${kpi.totalJobdesks > 0
+          ? `<td style="text-align: center;">${kpi.kpiHasilKinerja}</td><td style="text-align: center;">${kpi.kpiEfektivitasWaktu}%</td><td style="text-align: center; font-weight: bold;">${kpi.overallKpi}</td>`
+          : '<td colspan="3" style="text-align: center; color: #666;">Belum ada pekerjaan selesai</td>'}
         <td style="text-align: center; color: ${getGradeColorPdf(kpi.grade)}; font-weight: bold;">${kpi.grade}</td>
         <td style="text-align: center;">${kpi.spLevel > 0 ? 'Kandidat SP' : getGradeText(kpi.grade)}</td>
       </tr>
@@ -234,12 +248,12 @@ export default function KPIPageV2({ user }) {
         ${summary ? `
         <div class="summary">
           <div class="summary-item">
-            <div class="value">${summary.employeesWithTasks}</div>
-            <div class="label">Karyawan Aktif</div>
+            <div class="value">${teamStats.activeEmployees}</div>
+            <div class="label">Karyawan dengan pekerjaan selesai</div>
           </div>
           <div class="summary-item">
-            <div class="value">${summary.totalTaxPeriods}</div>
-            <div class="label">Total Klien</div>
+            <div class="value">${teamStats.clients}</div>
+            <div class="label">Klien ditangani</div>
           </div>
           <div class="summary-item">
             <div class="value" style="color: #ea580c;">${summary.issues?.warningLetters || 0}</div>
@@ -259,7 +273,7 @@ export default function KPIPageV2({ user }) {
               <th>Divisi</th>
               <th style="text-align: center;">Klien</th>
               <th style="text-align: center;">Hasil Kinerja</th>
-              <th style="text-align: center;">Efektivitas Waktu</th>
+              <th style="text-align: center;">Tepat Waktu (info)</th>
               <th style="text-align: center;">KPI Total</th>
               <th style="text-align: center;">Grade</th>
               <th style="text-align: center;">Status</th>
@@ -335,7 +349,7 @@ export default function KPIPageV2({ user }) {
           <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px;">
             ${Array.from(new Set(kpi.jobdeskPoints.map(jp => jp.clientName).filter(Boolean)))
               .sort()
-              .map(clientName => `<span style="background: #e5e7eb; padding: 4px 8px; border-radius: 4px; font-size: 12px; color: #374151;">${clientName}</span>`)
+              .map(clientName => `<span style="background: #e5e7eb; padding: 4px 8px; border-radius: 4px; font-size: 12px; color: #374151;">${esc(clientName)}</span>`)
               .join('')}
           </div>
         </div>
@@ -346,7 +360,7 @@ export default function KPIPageV2({ user }) {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>KPI ${kpi.userName} - ${MONTHS[selectedMonth - 1]} ${selectedYear}</title>
+        <title>KPI ${esc(kpi.userName)} - ${MONTHS[selectedMonth - 1]} ${selectedYear}</title>
         <style>
           * { margin: 0; padding: 0; box-sizing: border-box; }
           body { font-family: Arial, sans-serif; padding: 30px; }
@@ -386,9 +400,9 @@ export default function KPIPageV2({ user }) {
         </div>
 
         <div class="employee-info">
-          <h2>${kpi.userName}</h2>
-          <p>Email: ${kpi.userEmail}</p>
-          <p>Divisi: ${kpi.divisionName || '-'}</p>
+          <h2>${esc(kpi.userName)}</h2>
+          <p>Email: ${esc(kpi.userEmail)}</p>
+          <p>Divisi: ${esc(kpi.divisionName || '-')}</p>
           <p>Total Klien Ditangani: ${kpi.totalClients}</p>
         </div>
 
@@ -405,47 +419,27 @@ export default function KPIPageV2({ user }) {
             <div class="label">KPI Hasil Kinerja</div>
           </div>
           <div class="kpi-card">
-            <div class="value" style="color: #7c3aed">${kpi.kpiEfektivitasWaktu}</div>
-            <div class="label">KPI Efektivitas Waktu</div>
+            <div class="value" style="color: #7c3aed">${kpi.kpiEfektivitasWaktu}%</div>
+            <div class="label">Tepat Waktu (informasi)</div>
           </div>
         </div>
 
         ${clientListHtml}
 
         <div class="detail-section">
-          <h3>Detail KPI Hasil Kinerja</h3>
-          <div class="detail-row">
-            <span class="detail-label">Skor Pajak</span>
-            <span class="detail-value">${kpi.pajakScore || 0}%</span>
-          </div>
-          <div class="detail-row">
-            <span class="detail-label">Skor Pembukuan</span>
-            <span class="detail-value">${kpi.pembukuanScore || 0}%</span>
-          </div>
-          <div class="detail-row">
-            <span class="detail-label">Potongan Surat Teguran</span>
-            <span class="detail-value" style="color: ${kpi.warningLetterCount > 0 ? '#dc2626' : '#666'}">
-              ${kpi.warningLetterCount > 0 ? `-${kpi.warningLetterCount * 5}% (${kpi.warningLetterCount} surat)` : '0'}
-            </span>
-          </div>
-          <div class="detail-row">
-            <span class="detail-label">Potongan SP2DK</span>
-            <span class="detail-value" style="color: ${kpi.sp2dkCount > 0 ? '#dc2626' : '#666'}">
-              ${kpi.sp2dkCount > 0 ? `-${kpi.sp2dkCount * 5}% (${kpi.sp2dkCount} surat)` : '0'}
-            </span>
-          </div>
-        </div>
-
-        <div class="detail-section">
-          <h3>Detail KPI Efektivitas Waktu</h3>
-          <div class="detail-row">
-            <span class="detail-label">Deadline Compliance</span>
-            <span class="detail-value">${kpi.deadlineCompliance || 0}%</span>
-          </div>
-          <div class="detail-row">
-            <span class="detail-label">Task Selesai Tepat Waktu</span>
-            <span class="detail-value">${kpi.completedTasks || 0} dari ${kpi.totalTasks || 0} task</span>
-          </div>
+          <h3>Asal angka KPI</h3>
+          ${(() => {
+            const b = kpiBreakdown(kpi);
+            const row = (label, val, red) => `<div class="detail-row"><span class="detail-label">${label}</span><span class="detail-value" style="color: ${red && val ? '#dc2626' : '#333'}">${val}</span></div>`;
+            return [
+              row(`Poin dasar (${b.jobs} pekerjaan × 100)`, b.base),
+              row(`Selesai lewat tenggat (${b.lateJobs} pekerjaan)`, -b.late, true),
+              row('Jenis pajak dikirim terlambat', -b.task, true),
+              row('Surat Teguran / SP2DK', -b.letters, true),
+              row('Revisi admin', b.adjust, b.adjust < 0),
+              row(`Total poin ÷ ${b.jobs} pekerjaan`, `${b.total} ÷ ${b.jobs} = ${kpi.overallKpi}`),
+            ].join('');
+          })()}
         </div>
 
         <div class="status-section ${kpi.overallKpi >= 80 ? 'status-good' : kpi.overallKpi >= 60 ? 'status-warning' : 'status-danger'}">
@@ -469,7 +463,7 @@ export default function KPIPageV2({ user }) {
             hour: '2-digit',
             minute: '2-digit'
           })}</p>
-          <p style="margin-top: 10px;">Rumus KPI: (KPI Hasil Kinerja × 50%) + (KPI Efektivitas Waktu × 50%)</p>
+          <p style="margin-top: 10px;">Rumus KPI: rata-rata poin semua pekerjaan selesai (100 per pekerjaan, dikurangi keterlambatan, Surat Teguran, dan SP2DK, ditambah revisi admin). Persentase tepat waktu hanya informasi.</p>
         </div>
       </body>
       </html>
@@ -567,8 +561,8 @@ export default function KPIPageV2({ user }) {
               <div className="flex items-center gap-2">
                 <Users className="w-5 h-5 text-blue-600" />
                 <div>
-                  <div className="text-2xl font-bold">{summary.employeesWithTasks}</div>
-                  <p className="text-sm text-gray-600">Karyawan Aktif</p>
+                  <div className="text-2xl font-bold">{teamStats.activeEmployees}</div>
+                  <p className="text-sm text-gray-600">Karyawan dengan pekerjaan selesai</p>
                 </div>
               </div>
             </CardContent>
@@ -578,8 +572,8 @@ export default function KPIPageV2({ user }) {
               <div className="flex items-center gap-2">
                 <Building2 className="w-5 h-5 text-green-600" />
                 <div>
-                  <div className="text-2xl font-bold">{summary.totalTaxPeriods}</div>
-                  <p className="text-sm text-gray-600">Total Klien</p>
+                  <div className="text-2xl font-bold">{teamStats.clients}</div>
+                  <p className="text-sm text-gray-600">Klien ditangani</p>
                 </div>
               </div>
             </CardContent>
@@ -639,31 +633,45 @@ export default function KPIPageV2({ user }) {
               </CardContent>
             </Card>
 
-            {/* Dual KPI Metrics */}
+            {/* Asal angka KPI — komponen poin yang sebenarnya dipakai */}
             <Card className="md:col-span-2">
               <CardHeader>
-                <CardTitle>Detail KPI</CardTitle>
+                <CardTitle>Dari mana angka ini?</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-6">
-                {/* KPI Hasil Kinerja */}
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <Target className="w-5 h-5 text-blue-600" />
-                      <span className="font-medium">KPI Hasil Kinerja</span>
+              <CardContent>
+                {(() => {
+                  const b = kpiBreakdown(myKpi);
+                  if (!b.jobs) {
+                    return <p className="text-sm text-gray-600">Belum ada pekerjaan selesai di bulan ini, jadi KPI belum dihitung.</p>;
+                  }
+                  const rows = [
+                    ['Poin dasar', `${b.jobs} pekerjaan × 100`, b.base, ''],
+                    ['Selesai lewat tenggat', `${b.lateJobs} pekerjaan`, -b.late, 'text-red-600'],
+                    ['Jenis pajak dikirim terlambat', '', -b.task, 'text-red-600'],
+                    ['Surat Teguran / SP2DK', '', -b.letters, 'text-red-600'],
+                    ['Revisi admin', '', b.adjust, b.adjust < 0 ? 'text-red-600' : 'text-green-700'],
+                  ];
+                  return (
+                    <div className="text-sm">
+                      {rows.map(([label, note, val, cls]) => (
+                        <div key={label} className="flex items-baseline justify-between gap-3 border-b border-[#EFEDE7] py-2">
+                          <span>{label}{note && <span className="text-gray-500"> · {note}</span>}</span>
+                          <span className={`font-semibold tabular-nums ${val ? cls : 'text-gray-400'}`}>{val > 0 && label !== 'Poin dasar' ? '+' : ''}{val}</span>
+                        </div>
+                      ))}
+                      {b.base - b.late - b.task - b.letters + b.adjust !== b.total && (
+                        <p className="pt-2 text-xs text-gray-500">Selisih karena poin tiap pekerjaan dibatasi 0–100.</p>
+                      )}
+                      <div className="flex items-baseline justify-between gap-3 pt-3">
+                        <span className="font-semibold">Total poin ÷ {b.jobs} pekerjaan</span>
+                        <span className="font-semibold tabular-nums">{b.total} ÷ {b.jobs} = <span className={getKpiColor(myKpi.overallKpi)}>{myKpi.overallKpi}</span></span>
+                      </div>
+                      <p className="mt-3 text-gray-600">
+                        Tepat waktu: {myKpi.kpiEfektivitasWaktu}% <span className="text-gray-500">(informasi, tidak memengaruhi KPI)</span>
+                      </p>
                     </div>
-                    <span className={`text-2xl font-bold ${getKpiColor(myKpi.kpiHasilKinerja)}`}>
-                      {myKpi.kpiHasilKinerja}
-                    </span>
-                  </div>
-                  <Progress value={myKpi.kpiHasilKinerja} className="h-3" />
-                  <div className="mt-2 text-sm text-gray-600 grid grid-cols-2 gap-2">
-                    <span>Pajak: {myKpi.pajakScore}%</span>
-                    <span>Pembukuan: {myKpi.pembukuanScore}%</span>
-                    <span>Surat Teguran: -{myKpi.warningLetterCount * 5}%</span>
-                    <span>SP2DK: -{myKpi.sp2dkCount * 5}%</span>
-                  </div>
-                </div>
+                  );
+                })()}
               </CardContent>
             </Card>
           </div>
@@ -910,7 +918,7 @@ export default function KPIPageV2({ user }) {
                       <TableHead>Divisi</TableHead>
                       <TableHead className="text-center">Klien</TableHead>
                       <TableHead className="text-center">Hasil Kinerja</TableHead>
-                      <TableHead className="text-center">Efektivitas Waktu</TableHead>
+                      <TableHead className="text-center" title="Persentase pekerjaan selesai sebelum tenggat. Hanya informasi, tidak ikut dihitung ke KPI.">Tepat Waktu (info)</TableHead>
                       <TableHead className="text-center">KPI Total</TableHead>
                       <TableHead className="text-center">Grade</TableHead>
                       <TableHead className="text-center">Status</TableHead>
@@ -928,21 +936,28 @@ export default function KPIPageV2({ user }) {
                         </TableCell>
                         <TableCell>{kpi.divisionName || '-'}</TableCell>
                         <TableCell className="text-center">{kpi.totalClients}</TableCell>
-                        <TableCell className="text-center">
-                          <span className={`font-semibold ${getKpiColor(kpi.kpiHasilKinerja)}`}>
-                            {kpi.kpiHasilKinerja}
-                          </span>
-                        </TableCell>
-                        <TableCell className="text-center">
-                          <span className={`font-semibold ${getKpiColor(kpi.kpiEfektivitasWaktu)}`}>
-                            {kpi.kpiEfektivitasWaktu}
-                          </span>
-                        </TableCell>
-                        <TableCell className="text-center">
-                          <span className={`text-lg font-bold ${getKpiColor(kpi.overallKpi)}`}>
-                            {kpi.overallKpi}
-                          </span>
-                        </TableCell>
+                        {/* Tanpa pekerjaan selesai = belum ada data, bukan nilai 0 */}
+                        {kpi.totalJobdesks > 0 ? (
+                          <>
+                            <TableCell className="text-center">
+                              <span className={`font-semibold ${getKpiColor(kpi.kpiHasilKinerja)}`}>
+                                {kpi.kpiHasilKinerja}
+                              </span>
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <span className="font-semibold text-gray-600">{kpi.kpiEfektivitasWaktu}%</span>
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <span className={`text-lg font-bold ${getKpiColor(kpi.overallKpi)}`}>
+                                {kpi.overallKpi}
+                              </span>
+                            </TableCell>
+                          </>
+                        ) : (
+                          <TableCell colSpan={3} className="text-center text-sm text-gray-500">
+                            Belum ada pekerjaan selesai
+                          </TableCell>
+                        )}
                         <TableCell className="text-center">
                           <Badge className={`${getGradeColor(kpi.grade)}`}>
                             {kpi.grade}
@@ -998,38 +1013,34 @@ export default function KPIPageV2({ user }) {
         </Card>
       )}
 
-      {/* KPI Legend */}
-      <Card>
+      {/* Cara KPI dihitung — sama persis dengan perhitungan di server */}
+      <Card className="border-[#CFE7E2] bg-[#F1F8F6]">
         <CardHeader>
-          <CardTitle>Keterangan KPI</CardTitle>
+          <CardTitle>Cara KPI dihitung</CardTitle>
         </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div>
-              <h4 className="font-semibold mb-2">KPI Hasil Kinerja (50%)</h4>
-              <ul className="text-sm text-gray-600 space-y-1">
-                <li>• Pajak Bulanan (50%) - Bayar & Lapor PPh/PPN</li>
-                <li>• Pembukuan (50%) - Kelengkapan pembukuan klien</li>
-                <li>• Potongan: Surat Teguran (-5%), SP2DK (-5%)</li>
-                <li>• Telat lapor SPT Tahunan mengurangi poin 20%</li>
-              </ul>
+        <CardContent className="space-y-5">
+          <div>
+            <p className="text-[15px] leading-relaxed">
+              <b>KPI = rata-rata poin semua pekerjaan yang selesai di bulan tersebut.</b> Poin tiap pekerjaan:
+            </p>
+            <ul className="mt-2 space-y-1 text-sm text-[#3A3F46]">
+              {POINT_RULES.map((r) => <li key={r.key}>• {r.text}</li>)}
+            </ul>
+            <p className="mt-3 text-sm text-[#4A4F57]">
+              Kolom <b>Tepat waktu</b> (persentase pekerjaan selesai sebelum tenggat) hanya sebagai <b>informasi</b> dan
+              tidak ikut dihitung ke KPI. Pekerjaan yang belum selesai belum dihitung.
+            </p>
+          </div>
+          <div>
+            <h4 className="mb-2 font-semibold">Grade</h4>
+            <div className="flex flex-wrap gap-2">
+              {GRADES.map((g) => (
+                <Badge key={g.grade} className={getGradeColor(g.grade)}>{g.grade}: {g.range} ({g.label})</Badge>
+              ))}
             </div>
-            <div>
-              <h4 className="font-semibold mb-2">KPI Efektivitas Waktu (50%)</h4>
-              <ul className="text-sm text-gray-600 space-y-1">
-                <li>• Deadline Compliance - Task selesai tepat waktu</li>
-                <li>• Dihitung dari semua task pajak dan pembukuan</li>
-              </ul>
-            </div>
-            <div className="md:col-span-2">
-              <h4 className="font-semibold mb-2">Poin Penilaian Karyawan</h4>
-              <div className="flex flex-wrap gap-2">
-                <Badge className="bg-green-100 text-green-800">A: 91-100 (Sangat Baik)</Badge>
-                <Badge className="bg-blue-100 text-blue-800">B: 81-90 (Baik)</Badge>
-                <Badge className="bg-yellow-100 text-yellow-800">C: 70-80 (Cukup)</Badge>
-                <Badge className="bg-red-100 text-red-800">D: dibawah 70 (Out)</Badge>
-              </div>
-            </div>
+            <p className="mt-2 text-sm text-[#4A4F57]">
+              KPI di bawah {WATCH_THRESHOLD} perlu pembinaan; di bawah {SP_THRESHOLD} otomatis ditandai sebagai kandidat Surat Peringatan.
+            </p>
           </div>
         </CardContent>
       </Card>

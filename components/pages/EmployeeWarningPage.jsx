@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from 'sonner';
+import { SP_THRESHOLD } from '@/lib/kpi-rules';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -201,7 +202,7 @@ export default function EmployeeWarningPage({ user }) {
   };
 
   // Get employees with low KPI that might need SP (filter those with completed jobdesks and average KPI < 60)
-  const lowKpiEmployees = kpiSummary.filter(emp => emp.totalJobdesks > 0 && emp.averageKpi < 60);
+  const lowKpiEmployees = kpiSummary.filter(emp => emp.totalJobdesks > 0 && emp.averageKpi < SP_THRESHOLD);
 
   const canManage = ['super_admin', 'owner', 'sdm'].includes(user.role);
   const canDelete = ['super_admin', 'owner'].includes(user.role);
@@ -230,7 +231,7 @@ export default function EmployeeWarningPage({ user }) {
               <DialogHeader>
                 <DialogTitle>{editingWarning ? 'Edit' : 'Buat'} Surat Peringatan</DialogTitle>
                 <DialogDescription>
-                  Surat peringatan diberikan kepada karyawan dengan KPI di bawah 60%
+                  Surat peringatan diberikan kepada karyawan dengan KPI di bawah {SP_THRESHOLD} (grade E)
                 </DialogDescription>
               </DialogHeader>
               <form onSubmit={handleCreateWarning} className="space-y-4">
@@ -370,7 +371,7 @@ export default function EmployeeWarningPage({ user }) {
               <TrendingDown className="w-5 h-5 text-purple-600" />
               <div>
                 <div className="text-2xl font-bold text-purple-600">{lowKpiEmployees.length}</div>
-                <p className="text-sm text-gray-600">KPI &lt; 60%</p>
+                <p className="text-sm text-gray-600">Kandidat SP (KPI &lt; {SP_THRESHOLD})</p>
               </div>
             </div>
           </CardContent>
@@ -496,7 +497,7 @@ export default function EmployeeWarningPage({ user }) {
               {lowKpiEmployees.length === 0 ? (
                 <div className="text-center py-8 text-gray-500">
                   <CheckCircle2 className="w-12 h-12 mx-auto text-green-500 mb-2" />
-                  Semua karyawan memiliki KPI di atas 60%
+                  Tidak ada karyawan dengan KPI di bawah {SP_THRESHOLD}
                 </div>
               ) : (
                 <div className="overflow-x-auto">

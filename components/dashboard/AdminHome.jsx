@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { dashboardAPI, kpiV2API } from '@/lib/api';
 import { ROLE_LABELS } from '@/lib/navigation';
+import { SP_THRESHOLD, WATCH_THRESHOLD } from '@/lib/kpi-rules';
 import {
   Card, CardHead, Chip, Empty, NavLink, Row, Skeleton, StatCard,
   deadlineTone, fmtClock, fmtDay, fmtMinutes, relDays, todayLong, MONTHS_LONG,
@@ -40,7 +41,7 @@ export default function AdminHome({ user, onNavigate }) {
 
   const kpiByUser = useMemo(() => new Map((kpi || []).map((k) => [k.userId, k])), [kpi]);
   const lowKpi = useMemo(
-    () => (kpi || []).filter((k) => k.totalJobdesks > 0 && k.overallKpi < 70).sort((a, b) => a.overallKpi - b.overallKpi),
+    () => (kpi || []).filter((k) => k.totalJobdesks > 0 && k.overallKpi < WATCH_THRESHOLD).sort((a, b) => a.overallKpi - b.overallKpi),
     [kpi]
   );
 
@@ -310,7 +311,9 @@ function FollowUp({ lowKpi, kpiLoaded, warnings, onNavigate }) {
         <div key={k.userId} className="border-b border-[#EFEDE7] py-4">
           <div className="flex justify-between gap-2">
             <p className="text-[15px] font-semibold">{k.userName}</p>
-            <Chip tone="danger">KPI {k.overallKpi} · {k.grade}</Chip>
+            <Chip tone={k.overallKpi < SP_THRESHOLD ? 'danger' : 'warn'}>
+              KPI {k.overallKpi} · {k.grade}{k.overallKpi < SP_THRESHOLD ? ' · kandidat SP' : ''}
+            </Chip>
           </div>
           <p className="mb-3 mt-1 text-sm text-[#4A4F57]">
             {k.totalLateJobs > 0 ? `${k.totalLateJobs} pekerjaan terlambat` : 'Tidak ada keterlambatan'}
