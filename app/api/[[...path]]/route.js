@@ -2058,6 +2058,10 @@ async function handleGetKPI(request) {
        WHERE user_id = $1 AND date >= $2 AND date <= $3`,
       [userId, dateStart, dateEnd]
     );
+    // Kode monitor = kunci menyambung pemantauan layar: hanya untuk yang
+    // memang berhak memantau (Owner/Super Admin).
+    const canSeeMonitorCode = hasPermission(user.role, ['super_admin', 'owner']);
+
     const totalLogs = parseInt(logsResult.rows[0].count);
     const totalHours = parseFloat(logsResult.rows[0].total_hours);
 
@@ -2113,7 +2117,7 @@ async function handleGetUsers(request) {
       divisionId: u.division_id,
       isActive: u.is_active,
       profilePhoto: u.profile_photo,
-      monitorCode: u.monitor_code,
+      monitorCode: canSeeMonitorCode ? u.monitor_code : undefined,
       createdAt: u.created_at,
       updatedAt: u.updated_at
     }));
@@ -6001,6 +6005,10 @@ async function handleMonitorConnect(request) {
   } catch (error) {
     console.error('Monitor connect error:', error);
     return NextResponse.json({ error: 'Failed to connect' }, { status: 500 });
+    if (user.userId !== userId && !hasPermission(user.role, ['super_admin', 'owner'])) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    }
+
   }
 }
 
@@ -6012,6 +6020,77 @@ async function handleMonitorDisconnect(request) {
     if (!user || !hasPermission(user.role, ['super_admin', 'owner'])) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
+// Ringkasan aplikasi yang dipakai karyawan pada satu hari (WIB).
+// Owner/Super Admin boleh melihat siapa saja; karyawan boleh melihat miliknya.
+// GET /api/monitor/app-activity?userId=...&date=YYYY-MM-DD
+async function handleGetAppActivity(request) {
+  try {
+    const user = verifyToken(request);
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(request.url);
+    const userId = searchParams.get('userId') || user.userId;
+    const todayWib = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+    const date = searchParams.get('date') || todayWib;
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^[0-9a-f-]{36}$/i.test(userId)) {
+      return NextResponse.json({ error: 'Parameter tidak valid' }, { status: 400 });
+    }
+    if (user.userId !== userId && !hasPermission(user.role, ['super_admin', 'owner'])) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    }
+
+    const range = `started_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Jakarta')
+               AND started_at <  (($2::date + 1)::timestamp AT TIME ZONE 'Asia/Jakarta')`;
+
+    const [apps, titles, timeline] = await Promise.all([
+      query(
+        `SELECT app_name, SUM(duration_sec)::int AS seconds
+         FROM app_activity WHERE user_id = $1 AND ${range}
+         GROUP BY app_name ORDER BY seconds DESC`,
+        [userId, date]
+      ),
+      query(
+        `SELECT app_name, window_title, SUM(duration_sec)::int AS seconds
+         FROM app_activity WHERE user_id = $1 AND ${range} AND window_title <> ''
+         GROUP BY app_name, window_title ORDER BY seconds DESC LIMIT 300`,
+        [userId, date]
+      ),
+      query(
+        `SELECT app_name, started_at, ended_at
+         FROM app_activity WHERE user_id = $1 AND ${range}
+         ORDER BY started_at ASC LIMIT 5000`,
+        [userId, date]
+      ),
+    ]);
+
+    const topTitles = {};
+    for (const t of titles.rows) {
+      const list = (topTitles[t.app_name] ||= []);
+      if (list.length < 5) list.push({ title: t.window_title, seconds: t.seconds });
+    }
+
+    const summary = apps.rows.map(a => ({
+      app: a.app_name,
+      seconds: a.seconds,
+      titles: topTitles[a.app_name] || [],
+    }));
+
+    return NextResponse.json({
+      date,
+      userId,
+      totalSeconds: summary.reduce((sum, a) => sum + a.seconds, 0),
+      summary,
+      timeline: timeline.rows.map(r => ({ app: r.app_name, start: r.started_at, end: r.ended_at })),
+    });
+  } catch (error) {
+    console.error('Get app activity error:', error);
+    return NextResponse.json({ error: 'Gagal memuat aktivitas aplikasi' }, { status: 500 });
+  }
+}
+
 
     let sessionId = null;
     try {
@@ -7089,6 +7168,7 @@ export async function GET(request, { params }) {
     // Notifications
     if (path === 'notifications') return handleGetNotifications(request);
 
+    if (path === 'monitor/app-activity') return handleGetAppActivity(request);
     // Attachments
     if (path.startsWith('jobdesks/') && path.endsWith('/attachments')) {
       const jobdeskId = path.split('/')[1];

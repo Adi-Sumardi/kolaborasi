@@ -512,6 +512,20 @@ const migrations = [
   CREATE TRIGGER update_work_sessions_updated_at BEFORE UPDATE ON work_sessions
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();`,
 
+  // Catatan aplikasi aktif dari Desktop Agent (dihapus otomatis > 90 hari, lihat lib/scheduler.js)
+  `CREATE TABLE IF NOT EXISTS app_activity (
+    id BIGSERIAL PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    app_name VARCHAR(120) NOT NULL,
+    window_title VARCHAR(300) NOT NULL DEFAULT '',
+    started_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    ended_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    duration_sec INTEGER GENERATED ALWAYS AS (GREATEST(0, EXTRACT(EPOCH FROM (ended_at - started_at)))::int) STORED,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+  );`,
+  `CREATE INDEX IF NOT EXISTS idx_app_activity_user_started ON app_activity(user_id, started_at);`,
+  `CREATE INDEX IF NOT EXISTS idx_app_activity_started ON app_activity(started_at);`,
+
   // SP2DK error confirmation columns
   `ALTER TABLE sp2dk_notices ADD COLUMN IF NOT EXISTS error_type VARCHAR(30) DEFAULT 'unconfirmed';`,
   `ALTER TABLE sp2dk_notices ADD COLUMN IF NOT EXISTS penalty_points DECIMAL(5,2) DEFAULT 5;`,

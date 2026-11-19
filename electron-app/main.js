@@ -5,6 +5,7 @@ const socketAgent = require('./src/socket-agent');
 const capture = require('./src/capture');
 const idleDetector = require('./src/idle-detector');
 const updater = require('./src/updater');
+const appTracker = require('./src/app-tracker');
 
 let mainWindow = null;
 let tray = null;
@@ -12,6 +13,8 @@ let currentUser = null;
 let serverUrl = null;
 let workSessionTimer = null;
 let workClockInTime = null;
+let clockInNotified = false;
+let liveViewActive = false;
 
 // Prevent multiple instances
 const gotLock = app.requestSingleInstanceLock();
@@ -230,6 +233,11 @@ function rebuildTrayMenu() {
     { label: `Status: ${currentAgentStatus}`, enabled: false },
   ];
 
+  // Transparansi untuk karyawan: tampilkan apa saja yang sedang dicatat
+  if (appTracker.isRunning()) {
+    items.push({ label: 'Aplikasi aktif dicatat selama jam kerja', enabled: false });
+  }
+
   // Baris status update — hanya satu baris aktif sesuai state saat ini
   if (upd.status === 'checking') {
     items.push({ label: 'Mengecek update...', enabled: false });
@@ -313,54 +321,66 @@ async function startAgent(token, user) {
     const socket = socketAgent.connect(serverUrl, token);
     if (!socket) return;
 
-    updateTrayMenu('Terhubung');
+    refreshWorkStatus();
 
     socket.on('connect', () => {
-      updateTrayMenu('Terhubung');
       console.log('[Main] Agent socket connected');
 
-      // Auto clock-in when connected
+      // Clock-in dikirim di setiap (re)connect — server idempoten (tidak
+      // membuat sesi baru bila masih ada sesi terbuka) dan membalas jam
+      // clock-in yang sebenarnya lewat worksession:session-started.
       socketAgent.emitClockIn();
-      workClockInTime = Date.now();
+      refreshWorkStatus();
 
-      // Show notification
-      if (Notification.isSupported()) {
+      // Notifikasi hanya sekali per sesi aplikasi, bukan tiap reconnect
+      if (!clockInNotified && Notification.isSupported()) {
+        clockInNotified = true;
         new Notification({
           title: 'KKP Anwar KPI - Absensi',
-          body: 'Clock-in berhasil. Aplikasi ini harus tetap terbuka selama jam kerja untuk menghitung jam kerja Anda.',
+          body: 'Clock-in berhasil. Selama jam kerja, aplikasi yang Anda pakai dicatat dan layar dapat dilihat atasan sesuai kesepakatan.',
           silent: true
         }).show();
       }
+    });
 
-      // Update tray with elapsed time every minute
-      if (workSessionTimer) clearInterval(workSessionTimer);
-      workSessionTimer = setInterval(() => {
-        if (!workClockInTime) return;
-        const diff = Date.now() - workClockInTime;
-        const h = Math.floor(diff / 3600000);
-        const m = Math.floor((diff % 3600000) / 60000);
-        updateTrayMenu(`Bekerja ${h}j ${m}m`);
-      }, 60000);
+    // Jam clock-in asli dari server — timer tray tidak lagi reset ke 0
+    // setiap kali koneksi putus-sambung.
+    socket.on('worksession:session-started', (data) => {
+      const t = Date.parse(data?.clockIn);
+      workClockInTime = Number.isFinite(t) ? t : (workClockInTime || Date.now());
+      refreshWorkStatus();
     });
 
     socket.on('disconnect', () => {
-      updateTrayMenu('Terputus - Menghubungkan ulang...');
       capture.stopCapture();
+      liveViewActive = false;
+      updateTrayMenu('Terputus - Menghubungkan ulang...');
       console.log('[Main] Agent socket disconnected');
     });
+
+    if (workSessionTimer) clearInterval(workSessionTimer);
+    workSessionTimer = setInterval(refreshWorkStatus, 60000);
 
     // Handle config from server (start/stop capture)
     socketAgent.onConfig((config) => {
       if (config.fps > 0) {
-        updateTrayMenu('Monitoring aktif');
+        liveViewActive = true;
         capture.startCapture(config.fps, (frameBuffer) => {
           socketAgent.emitScreenshot(frameBuffer);
         }, config.quality || 60, config.width || 1280);
       } else {
-        updateTrayMenu('Terhubung');
+        liveViewActive = false;
         capture.stopCapture();
       }
+      refreshWorkStatus();
     });
+
+    // Catat aplikasi aktif selama agent berjalan (data diantrekan saat offline)
+    appTracker.start(
+      (batch, ack) => socketAgent.emitAppActivity(batch, ack),
+      (cur) => socketAgent.emitCurrentApp(cur)
+    );
+    rebuildTrayMenu();
 
     // Start idle detection
     idleDetector.start(
@@ -374,11 +394,28 @@ async function startAgent(token, user) {
   }
 }
 
+// Status tray: lama bekerja + apakah layar sedang dilihat admin.
+function refreshWorkStatus() {
+  if (!socketAgent.getSocket()?.connected) return;
+  let text = 'Terhubung';
+  if (workClockInTime) {
+    const diff = Date.now() - workClockInTime;
+    const h = Math.floor(diff / 3600000);
+    const m = Math.floor((diff % 3600000) / 60000);
+    text = `Bekerja ${h}j ${m}m`;
+  }
+  if (liveViewActive) text += ' · layar sedang dilihat';
+  updateTrayMenu(text);
+}
+
 function stopAgent() {
   console.log('[Main] Stopping agent');
+  appTracker.stop();
   // Clock-out before disconnecting
   socketAgent.emitClockOut();
   workClockInTime = null;
+  clockInNotified = false;
+  liveViewActive = false;
   if (workSessionTimer) {
     clearInterval(workSessionTimer);
     workSessionTimer = null;
@@ -442,6 +479,7 @@ app.on('activate', () => {
 
 app.on('before-quit', () => {
   app.isQuitting = true;
+  appTracker.stop();
   socketAgent.emitClockOut();
   workClockInTime = null;
   if (workSessionTimer) {

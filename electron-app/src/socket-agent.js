@@ -91,6 +91,22 @@ function emitClockOut() {
   }
 }
 
+// Kirim segmen pemakaian aplikasi. Return false bila offline (data tetap
+// diantrekan di app-tracker). ack(true) hanya bila server sudah menyimpan.
+function emitAppActivity(segments, ack) {
+  if (!socket?.connected) return false;
+  socket.timeout(15000).emit('agent:app-activity', { segments }, (err, res) => {
+    ack(!err && res?.ok === true);
+  });
+  return true;
+}
+
+function emitCurrentApp(cur) {
+  if (socket?.connected) {
+    socket.emit('agent:current-app', cur);
+  }
+}
+
 function onConfig(callback) {
   onConfigCallback = callback;
 }
@@ -104,5 +120,7 @@ module.exports = {
   emitActive,
   emitClockIn,
   emitClockOut,
+  emitAppActivity,
+  emitCurrentApp,
   onConfig
 };

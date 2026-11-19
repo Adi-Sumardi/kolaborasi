@@ -8,6 +8,7 @@ import { Monitor, Wifi, WifiOff, X, Maximize2, Minimize2, Clock, User, Activity,
 import { toast } from 'sonner';
 import { getToken } from '@/lib/api';
 import { initSocket } from '@/lib/socket-client';
+import AppActivityPanel from '@/components/AppActivityPanel';
 
 export default function ScreenMonitorPage({ user }) {
   const [allEmployees, setAllEmployees] = useState([]);
@@ -53,7 +54,9 @@ export default function ScreenMonitorPage({ user }) {
           lastActivity: data.lastActivity,
           screenReady: data.screenReady || false,
           agentConnected: data.agentConnected || false,
-          workStartedAt: data.workStartedAt || null
+          workStartedAt: data.workStartedAt || null,
+          currentApp: data.currentApp || null,
+          currentTitle: data.currentTitle || null
         }
       }));
     };
@@ -580,7 +583,7 @@ export default function ScreenMonitorPage({ user }) {
                             {activity && activity.status !== 'offline' && (
                               <>
                                 <span>·</span>
-                                <span className={status.textColor}>{activity.pageLabel || 'Dashboard'}</span>
+                                <span className={`${status.textColor} truncate`}>{activity.currentApp || activity.pageLabel || 'Dashboard'}</span>
                               </>
                             )}
                           </div>
@@ -658,8 +661,13 @@ export default function ScreenMonitorPage({ user }) {
                           </div>
                         </div>
                         <div className="bg-gray-50 rounded-lg p-3">
-                          <p className="text-xs text-gray-500 mb-1">Halaman Aktif</p>
-                          <p className="font-medium text-sm">{activity?.pageLabel || '-'}</p>
+                          <p className="text-xs text-gray-500 mb-1">{activity?.currentApp ? 'Aplikasi Aktif' : 'Halaman Aktif'}</p>
+                          <p className="font-medium text-sm truncate" title={activity?.currentTitle || ''}>
+                            {activity?.currentApp || activity?.pageLabel || '-'}
+                          </p>
+                          {activity?.currentTitle && (
+                            <p className="text-xs text-gray-500 truncate" title={activity.currentTitle}>{activity.currentTitle}</p>
+                          )}
                         </div>
                         <div className="bg-gray-50 rounded-lg p-3">
                           <p className="text-xs text-gray-500 mb-1">Durasi Online</p>
@@ -777,6 +785,8 @@ export default function ScreenMonitorPage({ user }) {
                   </CardContent>
                 </Card>
               )}
+
+              <AppActivityPanel userId={selectedEmployee.id} />
             </>
           )}
         </div>

@@ -1,4 +1,4 @@
-const { desktopCapturer, systemPreferences } = require('electron');
+const { desktopCapturer, systemPreferences, screen } = require('electron');
 
 // Lazy load sharp to handle native module loading in packaged apps
 let sharp;
@@ -35,6 +35,39 @@ function isBlankFrame(pngBuffer) {
   return nonZero < 10;
 }
 
+// Urutkan layar sesuai posisi fisiknya (kiri → kanan, atas → bawah) supaya
+// gabungan gambar sama dengan susunan monitor karyawan.
+function sortByPhysicalLayout(sources) {
+  let displays = [];
+  try { displays = screen.getAllDisplays(); } catch { /* app belum ready */ }
+  const pos = new Map(displays.map(d => [String(d.id), d.bounds]));
+  return [...sources].sort((a, b) => {
+    const pa = pos.get(String(a.display_id));
+    const pb = pos.get(String(b.display_id));
+    if (!pa || !pb) return 0;
+    return pa.x - pb.x || pa.y - pb.y;
+  });
+}
+
+// Setiap monitor ditangkap selebar `width` lalu dijajarkan berdampingan,
+// jadi monitor kedua dan seterusnya ikut terlihat oleh admin.
+async function composeSideBySide(thumbnails, width, quality) {
+  const parts = await Promise.all(thumbnails.map(t =>
+    sharp(t.toPNG()).resize({ width, withoutEnlargement: true }).png().toBuffer({ resolveWithObject: true })
+  ));
+  const height = Math.max(...parts.map(p => p.info.height));
+  let left = 0;
+  const layers = parts.map(p => {
+    const layer = { input: p.data, left, top: 0 };
+    left += p.info.width;
+    return layer;
+  });
+  return sharp({ create: { width: left, height, channels: 3, background: '#000000' } })
+    .composite(layers)
+    .jpeg({ quality })
+    .toBuffer();
+}
+
 async function captureScreen(quality = 60, width = 1280) {
   try {
     // thumbnailSize adalah PLAFON resolusi capture (bukan cuma resize akhir) —
@@ -46,20 +79,22 @@ async function captureScreen(quality = 60, width = 1280) {
       thumbnailSize: { width, height }
     });
 
-    if (sources.length === 0) return null;
+    const screens = sortByPhysicalLayout(sources).filter(s => !s.thumbnail.isEmpty());
 
-    // Get primary screen (first source)
-    const source = sources[0];
-    const thumbnail = source.thumbnail;
-
-    // Check if thumbnail is empty (no permission)
-    if (thumbnail.isEmpty()) {
+    // Semua thumbnail kosong = izin rekam layar belum diberikan
+    if (screens.length === 0) {
       if (!permissionWarned) {
         permissionWarned = true;
         console.error('[Capture] Screen recording permission not granted - frame is empty');
       }
       return null;
     }
+
+    if (screens.length > 1 && sharp) {
+      return await composeSideBySide(screens.map(s => s.thumbnail), width, quality);
+    }
+
+    const thumbnail = screens[0].thumbnail;
 
     // Convert NativeImage to buffer
     const pngBuffer = thumbnail.toPNG();

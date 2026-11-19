@@ -583,24 +583,31 @@ app.prepare().then(() => {
       try {
         // Check for existing open session
         const existing = await dbPool.query(
-          'SELECT id FROM work_sessions WHERE user_id = $1 AND clock_out IS NULL',
+          'SELECT id, clock_in FROM work_sessions WHERE user_id = $1 AND clock_out IS NULL ORDER BY clock_in DESC LIMIT 1',
           [socket.userId]
         );
 
+        let clockIn;
         if (existing.rows.length === 0) {
-          await dbPool.query(
-            'INSERT INTO work_sessions (user_id, clock_in, mood, source, date) VALUES ($1, NOW(), $2, $3, CURRENT_DATE)',
+          const inserted = await dbPool.query(
+            'INSERT INTO work_sessions (user_id, clock_in, mood, source, date) VALUES ($1, NOW(), $2, $3, CURRENT_DATE) RETURNING clock_in',
             [socket.userId, data?.mood || null, data?.source || socket.source]
           );
+          clockIn = inserted.rows[0].clock_in;
           console.log(`⏰ ${socket.userEmail} clocked in (${data?.source || socket.source})`);
+        } else {
+          // Reconnect: pakai jam masuk asli, jangan "sekarang" — kalau tidak,
+          // timer di tray/dashboard reset ke 0 setiap koneksi putus-sambung.
+          clockIn = existing.rows[0].clock_in;
         }
+        const clockInIso = new Date(clockIn).toISOString();
 
         updateActivity(socket.userId, {
           workSessionActive: true,
-          workClockIn: new Date().toISOString(),
+          workClockIn: clockInIso,
         });
 
-        socket.emit('worksession:session-started', { clockIn: new Date().toISOString() });
+        socket.emit('worksession:session-started', { clockIn: clockInIso });
       } catch (err) {
         console.error('[WorkSession] Clock-in error:', err.message);
       }
@@ -741,6 +748,55 @@ app.prepare().then(() => {
       updateActivity(socket.userId, { page: data.page, pageLabel: data.pageLabel });
     });
 
+    // Aplikasi yang sedang di depan layar (live, untuk daftar Monitor Layar)
+    socket.on('agent:current-app', (data) => {
+      if (socket.source !== 'desktop-agent' || !['karyawan', 'sdm'].includes(socket.userRole)) return;
+      updateActivity(socket.userId, {
+        currentApp: String(data?.app || '').slice(0, 120),
+        currentTitle: String(data?.title || '').slice(0, 300),
+      });
+    });
+
+    // Segmen pemakaian aplikasi dari Desktop Agent: [{app, title, startedAt, endedAt}]
+    socket.on('agent:app-activity', async (payload, ack) => {
+      const reply = typeof ack === 'function' ? ack : () => {};
+      if (socket.source !== 'desktop-agent' || !['karyawan', 'sdm'].includes(socket.userRole)) {
+        return reply({ ok: false, error: 'forbidden' });
+      }
+      const raw = Array.isArray(payload?.segments) ? payload.segments.slice(0, 500) : [];
+      const now = Date.now();
+      const rows = [];
+      for (const s of raw) {
+        const start = Date.parse(s?.startedAt);
+        const end = Date.parse(s?.endedAt);
+        // Tolak data janggal: urutan terbalik, > 1 jam per segmen, terlalu lama
+        // di masa lalu (antrean offline maks ±2 hari) atau di masa depan.
+        if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+        if (end <= start || end - start > 3600 * 1000) continue;
+        if (start < now - 3 * 86400 * 1000 || end > now + 5 * 60 * 1000) continue;
+        rows.push({
+          app: String(s.app || 'Tidak diketahui').slice(0, 120),
+          title: String(s.title || '').slice(0, 300),
+          start: new Date(start).toISOString(),
+          end: new Date(end).toISOString(),
+        });
+      }
+      if (rows.length === 0) return reply({ ok: true, saved: 0 });
+
+      try {
+        await dbPool.query(
+          `INSERT INTO app_activity (user_id, app_name, window_title, started_at, ended_at)
+           SELECT $1, a, t, s::timestamptz, e::timestamptz
+           FROM unnest($2::text[], $3::text[], $4::text[], $5::text[]) AS x(a, t, s, e)`,
+          [socket.userId, rows.map(r => r.app), rows.map(r => r.title), rows.map(r => r.start), rows.map(r => r.end)]
+        );
+        reply({ ok: true, saved: rows.length });
+      } catch (err) {
+        console.error('[AppActivity] Gagal menyimpan:', err.message);
+        reply({ ok: false, error: 'db' });
+      }
+    });
+
     socket.on('activity:idle', () => {
       updateActivity(socket.userId, { status: 'idle' });
       // Adaptive fps: karyawan idle -> turunkan laju capture, hemat bandwidth
@@ -817,7 +873,7 @@ app.prepare().then(() => {
       if (employeeActivity.has(socket.userId)) {
         const updates = socket.source === 'desktop-agent'
           // Desktop agent putus — tandai agent offline, status browser tetap
-          ? { agentConnected: false }
+          ? { agentConnected: false, currentApp: null, currentTitle: null }
           // Browser putus — tandai offline
           : { status: 'offline', screenReady: false };
 
