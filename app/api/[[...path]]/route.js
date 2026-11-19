@@ -10,6 +10,7 @@ import { rateLimitMiddleware, getClientIP } from '@/lib/rateLimit';
 import { sendSubmissionNotificationEmail } from '@/lib/emailService';
 import { getVapidPublicKey, sendPushNotification, sendBulkPushNotifications } from '@/lib/push-notifications';
 import { buildDashboard } from '@/lib/dashboard';
+import { taskDeadline, lateness } from '@/lib/task-deadline-rule';
 import fs from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
@@ -1369,6 +1370,21 @@ async function notifyLateSubmission({ userId, userEmail, jobdeskId, jobdeskTitle
 }
 
 // Create submission for a jobdesk
+// Tenggat & status terlambat hasil kerja — satu aturan untuk semua cara kirim
+// (link, catatan, upload file). Lihat lib/task-deadline-rule.js.
+async function computeSubmissionDeadline(jobdeskId, taskType) {
+  const r = await query(
+    'SELECT period_month, period_year, rekap_laporan_deadline, due_date FROM jobdesks WHERE id = $1',
+    [jobdeskId]
+  );
+  const j = r.rows[0];
+  if (!j) return { deadline: null, isLate: false, lateDays: 0 };
+  const deadline = taskType
+    ? taskDeadline(taskType, j.period_month, j.period_year, j.rekap_laporan_deadline)
+    : (j.due_date ? new Date(j.due_date) : null);
+  return { deadline, ...lateness(new Date(), deadline) };
+}
+
 async function handleCreateJobdeskSubmission(request, jobdeskId) {
   try {
     const user = verifyToken(request);
@@ -1398,42 +1414,7 @@ async function handleCreateJobdeskSubmission(request, jobdeskId) {
       );
     }
 
-    // Get jobdesk period info for deadline calculation
-    const jobdeskResult = await query(
-      'SELECT period_month, period_year FROM jobdesks WHERE id = $1',
-      [jobdeskId]
-    );
-
-    let deadline = null;
-    let isLate = false;
-    let lateDays = 0;
-
-    // Calculate deadline: tanggal 5 bulan berikutnya dari period jobdesk
-    if (jobdeskResult.rows.length > 0) {
-      const { period_month, period_year } = jobdeskResult.rows[0];
-
-      if (period_month && period_year) {
-        // Deadline = tanggal 5 bulan berikutnya
-        let nextMonth = period_month + 1;
-        let nextYear = period_year;
-        if (nextMonth > 12) {
-          nextMonth = 1;
-          nextYear++;
-        }
-        deadline = new Date(nextYear, nextMonth - 1, 5);
-
-        // Check if submission is late
-        const now = new Date();
-        const deadlineEnd = new Date(deadline);
-        deadlineEnd.setHours(23, 59, 59, 999);
-
-        if (now > deadlineEnd) {
-          isLate = true;
-          const diffTime = now.getTime() - deadlineEnd.getTime();
-          lateDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-        }
-      }
-    }
+    const { deadline, isLate, lateDays } = await computeSubmissionDeadline(jobdeskId, taskType);
 
     const result = await query(`
       INSERT INTO jobdesk_submissions (jobdesk_id, submitted_by, submission_type, title, content, file_name, file_size, mime_type, task_type, notes, deadline, is_late, late_days)
@@ -1638,52 +1619,7 @@ async function handleUploadSubmissionFile(request, jobdeskId) {
     };
     const title = taskType ? taskTypeLabels[taskType] || taskType : 'Upload File';
 
-    // Calculate deadline based on task type and jobdesk period
-    let deadline = null;
-    let isLate = false;
-    let lateDays = 0;
-
-    if (taskType) {
-      // Get jobdesk period
-      const jobdeskResult = await query(
-        'SELECT period_month, period_year FROM jobdesks WHERE id = $1',
-        [jobdeskId]
-      );
-
-      if (jobdeskResult.rows.length > 0 && jobdeskResult.rows[0].period_month && jobdeskResult.rows[0].period_year) {
-        const { period_month, period_year } = jobdeskResult.rows[0];
-
-        // Calculate next month
-        let nextMonth = period_month + 1;
-        let nextYear = period_year;
-        if (nextMonth > 12) {
-          nextMonth = 1;
-          nextYear++;
-        }
-
-        // Calculate deadline based on task type
-        if (taskType === 'ppn') {
-          // PPN: Tanggal 28 + 7 hari di bulan berikutnya
-          const startDate = new Date(nextYear, nextMonth - 1, 28);
-          startDate.setDate(startDate.getDate() + 7);
-          deadline = startDate;
-        } else {
-          // PPh types: Tanggal 20 bulan berikutnya
-          deadline = new Date(nextYear, nextMonth - 1, 20);
-        }
-
-        // Check if submission is late
-        const now = new Date();
-        const deadlineEndOfDay = new Date(deadline);
-        deadlineEndOfDay.setHours(23, 59, 59, 999);
-
-        if (now > deadlineEndOfDay) {
-          isLate = true;
-          const diffTime = now.getTime() - deadlineEndOfDay.getTime();
-          lateDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-        }
-      }
-    }
+    const { deadline, isLate, lateDays } = await computeSubmissionDeadline(jobdeskId, taskType);
 
     // Insert into database
     const result = await query(`
