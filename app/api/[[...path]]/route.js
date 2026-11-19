@@ -6279,6 +6279,60 @@ async function handleGetWorkSessionsSummary(request) {
   return NextResponse.json({ employees, period, date });
 }
 
+// Grid kehadiran mingguan: GET /api/work-sessions/week?start=YYYY-MM-DD (Senin)
+// → per orang per hari: menit kerja (sesi berjalan dihitung sampai sekarang),
+// jam masuk pertama, masih bekerja, sumber (browser / desktop agent).
+async function handleGetWorkWeek(request) {
+  const user = verifyToken(request);
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!['super_admin', 'owner', 'sdm'].includes(user.role)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+  const start = new URL(request.url).searchParams.get('start');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start || '')) {
+    return NextResponse.json({ error: 'Parameter start (YYYY-MM-DD) wajib' }, { status: 400 });
+  }
+
+  const { rows } = await query(`
+    SELECT u.id, u.name, u.role, ws.date::text AS date,
+           COALESCE(SUM(CASE WHEN ws.clock_out IS NULL
+                             THEN EXTRACT(EPOCH FROM (NOW() - ws.clock_in)) / 60
+                             ELSE ws.duration_minutes END), 0)::int AS minutes,
+           MIN(ws.clock_in) AS first_in,
+           BOOL_OR(ws.id IS NOT NULL AND ws.clock_out IS NULL) AS working,
+           COUNT(ws.id)::int AS sessions,
+           ARRAY_REMOVE(ARRAY_AGG(DISTINCT ws.source), NULL) AS sources
+      FROM users u
+      LEFT JOIN work_sessions ws
+        ON ws.user_id = u.id AND ws.date BETWEEN $1::date AND $1::date + 6
+     WHERE u.role IN ('karyawan', 'sdm') AND u.is_active = true
+     GROUP BY u.id, u.name, u.role, ws.date
+     ORDER BY u.name`,
+    [start]
+  );
+
+  const byUser = new Map();
+  for (const r of rows) {
+    const e = byUser.get(r.id) || { id: r.id, name: r.name, role: r.role, days: {}, totalMinutes: 0, sources: new Set() };
+    if (r.date) {
+      e.days[r.date] = { minutes: r.minutes, firstIn: r.first_in, working: r.working, sessions: r.sessions };
+      e.totalMinutes += r.minutes;
+      r.sources.forEach((s) => e.sources.add(s));
+    }
+    byUser.set(r.id, e);
+  }
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(`${start}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + i);
+    return d.toISOString().slice(0, 10);
+  });
+  return NextResponse.json({
+    start,
+    days,
+    employees: [...byUser.values()].map((e) => ({ ...e, sources: [...e.sources] })),
+  });
+}
+
 // ============================================
 // JOBDESK COMMENTS (admin review per jobdesk / task type)
 // ============================================
@@ -7211,6 +7265,7 @@ export async function GET(request, { params }) {
     // Work Sessions
     if (path === 'work-sessions') return handleGetWorkSessions(request);
     if (path === 'work-sessions/summary') return handleGetWorkSessionsSummary(request);
+    if (path === 'work-sessions/week') return handleGetWorkWeek(request);
 
     if (path.match(/^users\/[^/]+\/monitor-code$/)) {
       const userId = path.split('/')[1];

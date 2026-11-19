@@ -9,12 +9,17 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Input } from '@/components/ui/input';
 import { Clock, Calendar, Users, ChevronDown, ChevronUp, Timer, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
+import WeekGrid from '@/components/attendance/WeekGrid';
+
+// Tanggal lokal (WIB) 'YYYY-MM-DD'. toISOString() memberi tanggal UTC, sehingga
+// sebelum jam 07.00 WIB halaman terbuka di tanggal kemarin.
+const localKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 export default function WorkHoursPage({ user }) {
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [period, setPeriod] = useState('day');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [period, setPeriod] = useState('week');
+  const [date, setDate] = useState(localKey(new Date()));
   const [expandedUser, setExpandedUser] = useState(null);
   const [userSessions, setUserSessions] = useState({});
 
@@ -23,6 +28,7 @@ export default function WorkHoursPage({ user }) {
   }, [period, date]);
 
   const fetchSummary = async () => {
+    if (period === 'week') return; // tampilan mingguan memakai WeekGrid sendiri
     setLoading(true);
     try {
       const data = await workSessionAPI.getSummary({ period, date });
@@ -49,13 +55,13 @@ export default function WorkHoursPage({ user }) {
         const d = new Date(date);
         const start = new Date(d);
         start.setDate(start.getDate() - 6);
-        params.startDate = start.toISOString().split('T')[0];
+        params.startDate = localKey(start);
         params.endDate = date;
       } else {
         const d = new Date(date);
         params.startDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
         const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0);
-        params.endDate = lastDay.toISOString().split('T')[0];
+        params.endDate = localKey(lastDay);
       }
       const data = await workSessionAPI.getSessions(params);
       setUserSessions(prev => ({ ...prev, [userId]: data.sessions || [] }));
@@ -81,8 +87,8 @@ export default function WorkHoursPage({ user }) {
     return new Date(isoStr).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
   };
 
-  const totalActiveEmployees = employees.filter(e => e.total_minutes > 0 || e.is_working).length;
-  const currentlyWorking = employees.filter(e => e.is_working).length;
+  const totalActiveEmployees = employees.filter(e => e.total_minutes > 0 || e.isWorking).length;
+  const currentlyWorking = employees.filter(e => e.isWorking).length;
   const avgMinutes = totalActiveEmployees > 0
     ? Math.round(employees.reduce((s, e) => s + e.total_minutes, 0) / totalActiveEmployees)
     : 0;
@@ -113,14 +119,18 @@ export default function WorkHoursPage({ user }) {
               </Button>
             ))}
           </div>
-          <Input
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="w-auto text-sm"
-          />
+          {period !== 'week' && (
+            <Input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="w-auto text-sm"
+            />
+          )}
         </div>
       </div>
+
+      {period === 'week' ? <WeekGrid /> : (<>
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -200,7 +210,7 @@ export default function WorkHoursPage({ user }) {
                         <p className="font-medium text-sm">{emp.name}</p>
                         <p className="text-xs text-gray-500">{emp.email}</p>
                       </div>
-                      {emp.is_working && (
+                      {emp.isWorking && (
                         <Badge className="bg-green-100 text-green-700 text-[10px]">
                           <span className="w-1.5 h-1.5 bg-green-500 rounded-full mr-1 animate-pulse inline-block" />
                           Online
@@ -263,6 +273,7 @@ export default function WorkHoursPage({ user }) {
           )}
         </CardContent>
       </Card>
+      </>)}
     </div>
   );
 }
