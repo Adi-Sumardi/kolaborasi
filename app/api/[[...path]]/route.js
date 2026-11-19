@@ -9,6 +9,7 @@ import { sanitizeUserInput, sanitizeEmail, sanitizeString, validators, validateP
 import { rateLimitMiddleware, getClientIP } from '@/lib/rateLimit';
 import { sendSubmissionNotificationEmail } from '@/lib/emailService';
 import { getVapidPublicKey, sendPushNotification, sendBulkPushNotifications } from '@/lib/push-notifications';
+import { buildDashboard } from '@/lib/dashboard';
 import fs from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
@@ -6020,6 +6021,18 @@ async function handleGetMonitorCode(request, userId) {
   }
 }
 
+// Data beranda sesuai peran (lihat lib/dashboard.js)
+async function handleGetDashboard(request) {
+  try {
+    const user = verifyToken(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return NextResponse.json(await buildDashboard(user));
+  } catch (error) {
+    console.error('Get dashboard error:', error);
+    return NextResponse.json({ error: 'Gagal memuat ringkasan' }, { status: 500 });
+  }
+}
+
 // Ringkasan aplikasi yang dipakai karyawan pada satu hari (WIB).
 // Owner/Super Admin boleh melihat siapa saja; karyawan boleh melihat miliknya.
 // GET /api/monitor/app-activity?userId=...&date=YYYY-MM-DD
@@ -7169,6 +7182,7 @@ export async function GET(request, { params }) {
     // Screen Monitoring
     if (path === 'monitor/sessions') return handleGetMonitorSessions(request);
     if (path === 'monitor/app-activity') return handleGetAppActivity(request);
+    if (path === 'dashboard') return handleGetDashboard(request);
 
     // Work Sessions
     if (path === 'work-sessions') return handleGetWorkSessions(request);

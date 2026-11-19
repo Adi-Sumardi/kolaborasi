@@ -28,8 +28,8 @@ import { canAccess, findPage, pageLabel, parsePath, pathFor } from '@/lib/naviga
 import AppSidebar from './AppSidebar';
 
 // Import page components
-import DashboardHome from './pages/DashboardHome';
-import KaryawanDashboard from './pages/KaryawanDashboard';
+import KaryawanHome from './dashboard/KaryawanHome';
+import AdminHome from './dashboard/AdminHome';
 import JobdeskPage from './pages/JobdeskPage';
 import ChatPage from './pages/ChatPage';
 import TodoPageKanban from './pages/TodoPageKanban';
@@ -318,8 +318,8 @@ export default function DashboardApp({ setIsLoggedIn }) {
       case 'settings': return <SettingsPage user={user} />;
       default:
         return user.role === 'karyawan'
-          ? <KaryawanDashboard user={user} />
-          : <DashboardHome user={user} />;
+          ? <KaryawanHome user={user} onNavigate={navigate} />
+          : <AdminHome user={user} onNavigate={navigate} />;
     }
   };
 
