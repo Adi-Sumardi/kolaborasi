@@ -72,9 +72,14 @@ export default function MonthlyWizard({ open, onOpenChange, user, onDone }) {
           };
         });
       } else {
-        const res = await clientAPI.getAll({ all: true });
+        const [res, ov] = await Promise.all([
+          clientAPI.getAll({ all: true }),
+          isAdmin ? clientAPI.overview().catch(() => ({ byClient: {} })) : Promise.resolve({ byClient: {} }),
+        ]);
         next = (res.clients || []).filter((c) => c.isActive !== false).map((c) => {
-          const primary = (c.assignments || []).find((a) => a.isPrimary) || (c.assignments || [])[0];
+          // PIC resmi bila ada; selain itu orang terakhir yang mengerjakan klien ini
+          const primary = (c.assignments || []).find((a) => a.isPrimary) || (c.assignments || [])[0]
+            || (ov.byClient?.[c.id]?.jobPics || [])[0];
           const pic = isAdmin ? (primary ? [primary.userId] : []) : [user.id];
           const dup = isAdmin ? takenClient.has(c.id) : taken.has(`${c.id}|${user.id}`);
           return {

@@ -108,7 +108,7 @@ function ClientJobs({ clientId, onNavigate }) {
   );
 }
 
-function PicManager({ client, canAssign, onChanged }) {
+function PicManager({ client, jobPics = [], canAssign, onChanged }) {
   const [people, setPeople] = useState([]);
   const [pick, setPick] = useState('');
   const [busy, setBusy] = useState(false);
@@ -123,7 +123,20 @@ function PicManager({ client, canAssign, onChanged }) {
   return (
     <div>
       <p className="text-[13px] text-muted-foreground">PIC</p>
-      {assigned.length === 0 ? <p className="mt-0.5 text-[15px] font-medium text-[#7A4100]">Belum ada</p> : (
+      {assigned.length === 0 && jobPics.length > 0 ? (
+        <div className="mt-0.5">
+          <p className="text-[15px] font-medium">{jobPics.map((p) => p.userName).join(', ')}</p>
+          <p className="text-xs text-muted-foreground">dari pekerjaan klien ini</p>
+          {canAssign && (
+            <button type="button" disabled={busy} className="mt-1 text-xs font-semibold text-primary hover:underline"
+              onClick={() => run(async () => {
+                for (const [i, p] of jobPics.entries()) await clientAPI.assignEmployee(client.id, p.userId, i === 0);
+              }, 'PIC resmi disimpan')}>
+              Jadikan PIC resmi
+            </button>
+          )}
+        </div>
+      ) : assigned.length === 0 ? <p className="mt-0.5 text-[15px] font-medium text-[#7A4100]">Belum ada</p> : (
         <ul className="mt-1 space-y-1">
           {assigned.map((a) => (
             <li key={a.userId} className="flex items-center gap-2 text-[15px]">
@@ -155,6 +168,7 @@ function PicManager({ client, canAssign, onChanged }) {
 /** Detail klien: data, PIC, kalender kewajiban pajak, pekerjaan. */
 export default function ClientDetail({ id, user, onNavigate }) {
   const [client, setClient] = useState(null);
+  const [jobPics, setJobPics] = useState([]);
   const [error, setError] = useState(null);
   const [tab, setTab] = useState('kewajiban');
   const [editing, setEditing] = useState(false);
@@ -162,6 +176,7 @@ export default function ClientDetail({ id, user, onNavigate }) {
 
   const load = useCallback(() => {
     clientAPI.getById(id).then((r) => { setClient(r.client); setError(null); }).catch((e) => setError(e.message || 'Klien tidak ditemukan'));
+    clientAPI.overview().then((r) => setJobPics(r.byClient?.[id]?.jobPics || [])).catch(() => setJobPics([]));
   }, [id]);
   useEffect(() => { load(); }, [load]);
 
@@ -207,7 +222,7 @@ export default function ClientDetail({ id, user, onNavigate }) {
           </div>
         ))}
         <div className="sm:col-span-2 sm:min-w-[260px]">
-          <PicManager client={client} canAssign={ASSIGNERS.includes(user.role)} onChanged={load} />
+          <PicManager client={client} jobPics={jobPics} canAssign={ASSIGNERS.includes(user.role)} onChanged={load} />
         </div>
       </section>
 

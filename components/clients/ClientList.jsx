@@ -39,12 +39,18 @@ export default function ClientList({ user, onNavigate }) {
     const digits = term.replace(/\D/g, '');
     return clients
       .filter((c) => (status === 'all' ? true : status === 'active' ? c.isActive !== false : c.isActive === false))
-      .filter((c) => !pic || (c.assignments || []).some((a) => a.userId === pic))
+      .map((c) => {
+        const o = overview[c.id] || {};
+        // PIC resmi (client_assignments) bila ada; jika belum diatur, orang yang
+        // mengerjakan pekerjaan klien ini — begitulah penugasan berjalan selama ini.
+        const official = c.assignments || [];
+        return { ...c, o, pics: official.length ? official : (o.jobPics || []), picFromJobs: !official.length };
+      })
+      .filter((c) => !pic || c.pics.some((a) => a.userId === pic))
       .filter((c) => !term
         || c.name?.toLowerCase().includes(term)
         || c.groupName?.toLowerCase().includes(term)
         || (digits.length >= 3 && (c.npwp || '').replace(/\D/g, '').includes(digits)))
-      .map((c) => ({ ...c, o: overview[c.id] || {} }))
       .filter((c) => !needsAttention || c.o.overdue > 0 || c.o.sp2dk > 0)
       .sort((a, b) => (b.o.overdue || 0) - (a.o.overdue || 0) || (b.o.sp2dk || 0) - (a.o.sp2dk || 0) || a.name.localeCompare(b.name));
   }, [clients, overview, q, pic, status, needsAttention]);
@@ -119,7 +125,9 @@ export default function ClientList({ user, onNavigate }) {
                     </td>
                     <td className="whitespace-nowrap px-3 py-3 tabular-nums">{c.npwp || <span className="text-muted-foreground">—</span>}</td>
                     {!isKaryawan && (
-                      <td className="px-3 py-3">{(c.assignments || []).map((a) => a.userName).join(', ') || <Chip tone="warn">belum ada</Chip>}</td>
+                      <td className="px-3 py-3">
+                        {c.pics.length ? c.pics.map((a) => a.userName).join(', ') : <Chip tone="warn">belum ada</Chip>}
+                      </td>
                     )}
                     <td className="whitespace-nowrap px-3 py-3">
                       {c.o.open ? <>{c.o.open} berjalan{c.o.overdue ? <span className="ml-1.5"><Chip tone="danger">{c.o.overdue} terlambat</Chip></span> : null}</> : <span className="text-muted-foreground">—</span>}
