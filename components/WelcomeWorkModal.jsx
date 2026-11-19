@@ -74,7 +74,7 @@ export default function WelcomeWorkModal({ user, onStartWork }) {
           {/* Greeting */}
           <div className="mb-6">
             <p className="text-lg text-gray-500">{getGreeting()},</p>
-            <h2 className="text-2xl font-bold text-gray-900 mt-1">{user?.name || 'Karyawan'} 👋</h2>
+            <h2 className="text-2xl font-bold text-gray-900 mt-1">{user?.name || 'Karyawan'}</h2>
           </div>
 
           {/* Task & Deadline Reminder */}

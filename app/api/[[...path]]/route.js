@@ -152,7 +152,7 @@ async function handleLogin(request) {
     if (!rateLimit.allowed) {
       return NextResponse.json(
         {
-          error: 'Too many login attempts. Please try again later.',
+          error: 'Terlalu banyak percobaan masuk. Coba lagi beberapa menit lagi.',
           retryAfter: rateLimit.retryAfter
         },
         {
@@ -174,7 +174,7 @@ async function handleLogin(request) {
 
     if (!email || !password || !validators.email(email)) {
       return NextResponse.json(
-        { error: 'Email and password required' },
+        { error: 'Email dan password wajib diisi' },
         { status: 400 }
       );
     }
@@ -186,7 +186,7 @@ async function handleLogin(request) {
 
     if (result.rows.length === 0) {
       return NextResponse.json(
-        { error: 'Invalid credentials' },
+        { error: 'Email atau password salah' },
         { status: 401 }
       );
     }
@@ -197,7 +197,7 @@ async function handleLogin(request) {
     const validPassword = await bcrypt.compare(password, user.password);
     if (!validPassword) {
       return NextResponse.json(
-        { error: 'Invalid credentials' },
+        { error: 'Email atau password salah' },
         { status: 401 }
       );
     }
@@ -220,7 +220,7 @@ async function handleLogin(request) {
 
       if (!verified) {
         return NextResponse.json(
-          { error: 'Invalid 2FA code' },
+          { error: 'Kode 2FA salah atau sudah kedaluwarsa' },
           { status: 401 }
         );
       }
@@ -258,7 +258,7 @@ async function handleLogin(request) {
   } catch (error) {
     console.error('Login error:', error);
     return NextResponse.json(
-      { error: 'Login failed' },
+      { error: 'Gagal masuk. Coba lagi.' },
       { status: 500 }
     );
   }
@@ -3113,9 +3113,11 @@ async function handleUpdateUserPassword(request, userId) {
     const body = await request.json();
     const { newPassword, currentPassword } = body;
 
-    if (!newPassword || newPassword.length < 6) {
+    // Aturan sama dengan pembuatan akun (sebelumnya cukup 6 karakter)
+    const passwordValidation = validatePasswordStrength(newPassword || '');
+    if (!passwordValidation.isValid) {
       return NextResponse.json(
-        { error: 'Password must be at least 6 characters' },
+        { error: 'Password tidak memenuhi kriteria keamanan', details: passwordValidation.errors },
         { status: 400 }
       );
     }

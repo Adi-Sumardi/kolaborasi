@@ -77,8 +77,8 @@ export default function SettingsPage({ user }) {
 
   const handleChangePassword = async (e) => {
     e.preventDefault();
-    if (newPassword.length < 6) {
-      toast.error('Password baru minimal 6 karakter');
+    if (newPassword.length < 8) {
+      toast.error('Password baru minimal 8 karakter');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -284,7 +284,7 @@ export default function SettingsPage({ user }) {
                     minLength={6}
                     required
                   />
-                  <p className="text-xs text-gray-500 mt-1">Minimal 6 karakter</p>
+                  <p className="text-xs text-gray-500 mt-1">Minimal 8 karakter, berisi huruf besar, huruf kecil, dan angka</p>
                 </div>
                 <div>
                   <Label htmlFor="confirm-password">Konfirmasi Password Baru</Label>

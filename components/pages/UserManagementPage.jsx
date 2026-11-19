@@ -75,8 +75,8 @@ export default function UserManagementPage({ user }) {
   const handleCreateUser = async (e) => {
     e.preventDefault();
 
-    if (!formData.password || formData.password.length < 6) {
-      toast.error('Password minimal 6 karakter');
+    if (!formData.password || formData.password.length < 8) {
+      toast.error('Password minimal 8 karakter');
       return;
     }
 
@@ -170,8 +170,8 @@ export default function UserManagementPage({ user }) {
   const handleChangePassword = async (e) => {
     e.preventDefault();
 
-    if (passwordData.newPassword.length < 6) {
-      toast.error('Password minimal 6 karakter');
+    if (passwordData.newPassword.length < 8) {
+      toast.error('Password minimal 8 karakter');
       return;
     }
 
@@ -428,6 +428,7 @@ export default function UserManagementPage({ user }) {
                                 variant="outline"
                                 onClick={() => openEditModal(u)}
                                 title="Edit User"
+                                aria-label={`Edit ${u.name}`}
                               >
                                 <Edit className="w-4 h-4" />
                               </Button>
@@ -437,6 +438,7 @@ export default function UserManagementPage({ user }) {
                                   variant="outline"
                                   onClick={() => openPasswordModal(u)}
                                   title="Ganti Password"
+                                  aria-label={`Ganti password ${u.name}`}
                                 >
                                   <Key className="w-4 h-4" />
                                 </Button>
@@ -446,6 +448,7 @@ export default function UserManagementPage({ user }) {
                                 variant={u.isActive !== false ? 'outline' : 'default'}
                                 onClick={() => handleToggleStatus(u.id, u.isActive !== false)}
                                 title={u.isActive !== false ? 'Nonaktifkan' : 'Aktifkan'}
+                                aria-label={`${u.isActive !== false ? 'Nonaktifkan' : 'Aktifkan'} ${u.name}`}
                               >
                                 {u.isActive !== false ? (
                                   <PowerOff className="w-4 h-4" />
@@ -460,6 +463,8 @@ export default function UserManagementPage({ user }) {
                               size="sm"
                               variant="destructive"
                               onClick={() => openDeleteDialog(u)}
+                              title="Hapus User"
+                              aria-label={`Hapus ${u.name}`}
                             >
                               <Trash2 className="w-4 h-4" />
                             </Button>
@@ -591,7 +596,7 @@ export default function UserManagementPage({ user }) {
                 type="password"
                 value={passwordData.newPassword}
                 onChange={(e) => setPasswordData({ ...passwordData, newPassword: e.target.value })}
-                placeholder="Minimal 6 karakter"
+                placeholder="Min. 8 karakter, huruf besar, kecil &amp; angka"
                 required
               />
             </div>
