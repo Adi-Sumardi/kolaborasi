@@ -273,9 +273,13 @@ export default function UserManagementPage({ user }) {
                     type="password"
                     value={formData.password}
                     onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                    placeholder="Minimal 6 karakter"
+                    placeholder="Min. 8 karakter"
+                    aria-describedby="password-rule"
                     required
                   />
+                  <p id="password-rule" className="mt-1 text-xs text-muted-foreground">
+                    Minimal 8 karakter, berisi huruf besar, huruf kecil, dan angka.
+                  </p>
                 </div>
                 <div>
                   <Label htmlFor="role">Role *</Label>

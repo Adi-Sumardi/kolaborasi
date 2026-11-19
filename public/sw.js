@@ -1,4 +1,4 @@
-const CACHE_NAME = 'workspace-v1.2.0';
+const CACHE_NAME = 'workspace-v1.3.0'; // naik: redesign tahap 1 (sidebar + URL per halaman)
 const OFFLINE_URL = '/offline.html';
 
 // Static assets to cache immediately on install

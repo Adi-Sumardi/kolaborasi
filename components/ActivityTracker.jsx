@@ -2,13 +2,10 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { getSocket, initSocket } from '@/lib/socket-client';
-import { workSessionAPI } from '@/lib/api';
 
 const IDLE_TIMEOUT = 2 * 60 * 1000; // 2 minutes
 
-export default function ActivityTracker({ user, currentPage, pageLabel, isWorking, workStartTime }) {
-  const [elapsed, setElapsed] = useState('');
-  const [todayTotal, setTodayTotal] = useState(null);
+export default function ActivityTracker({ user, currentPage, pageLabel }) {
   const [isMonitored, setIsMonitored] = useState(false);
   const streamRef = useRef(null);
   const peerConnectionsRef = useRef({});
@@ -226,44 +223,10 @@ export default function ActivityTracker({ user, currentPage, pageLabel, isWorkin
     };
   }, [user]);
 
-  // Elapsed timer
-  useEffect(() => {
-    if (!workStartTime) return;
-    const timer = setInterval(() => {
-      const diff = Date.now() - workStartTime;
-      const h = Math.floor(diff / 3600000);
-      const m = Math.floor((diff % 3600000) / 60000);
-      const s = Math.floor((diff % 60000) / 1000);
-      setElapsed(h > 0 ? `${h}j ${m}m ${s}d` : `${m}m ${s}d`);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [workStartTime]);
-
-  // Fetch today's total work hours
-  useEffect(() => {
-    if (!isWorking || !user) return;
-    const today = new Date().toISOString().split('T')[0];
-    workSessionAPI.getSessions({ date: today }).then(data => {
-      if (data.summary) {
-        setTodayTotal(data.summary.totalFormatted);
-      }
-    }).catch(() => {});
-
-    // Refresh every 5 minutes
-    const refreshTimer = setInterval(() => {
-      workSessionAPI.getSessions({ date: today }).then(data => {
-        if (data.summary) setTodayTotal(data.summary.totalFormatted);
-      }).catch(() => {});
-    }, 5 * 60 * 1000);
-
-    return () => clearInterval(refreshTimer);
-  }, [isWorking, user]);
-
   if (!['karyawan', 'sdm'].includes(user?.role)) return null;
-  // Indikator dipantau harus tetap muncul walau karyawan belum "Mulai Bekerja"
-  if (!isWorking && !isMonitored) return null;
-
-  const isElectron = typeof window !== 'undefined' && window.electronAPI?.isElectron;
+  // Status jam kerja kini tampil di header (DashboardApp → WorkStatus).
+  // Komponen ini hanya menampilkan indikator dipantau.
+  if (!isMonitored) return null;
 
   return (
     <>
@@ -272,7 +235,7 @@ export default function ActivityTracker({ user, currentPage, pageLabel, isWorkin
           termasuk saat modal sambutan sedang terbuka. */}
       {isMonitored && (
         <div className="fixed top-[72px] right-4 z-[60] pointer-events-none">
-          <div className="bg-blue-600 rounded-full pl-2.5 pr-3 py-1.5 flex items-center gap-2 shadow-lg ring-2 ring-white/70">
+          <div className="bg-[#0F766E] rounded-full pl-2.5 pr-3 py-1.5 flex items-center gap-2 shadow-lg ring-2 ring-white/70">
             <span className="relative flex h-2 w-2">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-white"></span>
@@ -282,22 +245,6 @@ export default function ActivityTracker({ user, currentPage, pageLabel, isWorkin
         </div>
       )}
 
-      {isWorking && (
-        <div className="fixed bottom-20 right-4 md:bottom-4 md:right-4 z-40">
-          <div className="bg-white border border-green-200 rounded-2xl px-4 py-2.5 flex items-center gap-2 shadow-lg">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-green-500"></span>
-            </span>
-            <div className="flex flex-col">
-              <span className="text-xs font-semibold text-green-700">Sedang Bekerja</span>
-              {elapsed && <span className="text-[10px] text-gray-500">Sesi: {elapsed}</span>}
-              {todayTotal && <span className="text-[10px] text-blue-600 font-medium">Hari ini: {todayTotal}</span>}
-              {isElectron && <span className="text-[9px] text-orange-500">App harus tetap terbuka</span>}
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }

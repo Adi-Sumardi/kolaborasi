@@ -1,32 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import {
-  Bell,
-  LogOut,
-  Home,
-  ClipboardList,
-  BarChart3,
-  Users,
-  MessageSquare,
-  CheckSquare,
-  Settings,
-  Menu,
-  X,
-  AlertTriangle,
-  FileWarning,
-  Mail,
-  FileText,
-  ChevronDown,
-  ChevronRight,
-  Monitor,
-  Clock,
-  Eye,
-  Building2,
-  Receipt,
-  BarChart2
-} from 'lucide-react';
+import { Bell, Menu, CheckCircle2, AlertCircle, Loader2, Clock, CheckSquare, BarChart3, MessageSquare } from 'lucide-react';
 import {
   getUser,
   removeToken,
@@ -38,8 +14,6 @@ import {
 } from '@/lib/api';
 import { toast } from 'sonner';
 import { initSocket, disconnectSocket } from '@/lib/socket-client';
-import { Badge } from '@/components/ui/badge';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -49,47 +23,142 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { canAccess, findPage, pageLabel, parsePath, pathFor } from '@/lib/navigation';
+import AppSidebar from './AppSidebar';
 
 // Import page components
 import DashboardHome from './pages/DashboardHome';
 import KaryawanDashboard from './pages/KaryawanDashboard';
 import JobdeskPage from './pages/JobdeskPage';
-import DivisionPage from './pages/DivisionPage';
 import ChatPage from './pages/ChatPage';
 import TodoPageKanban from './pages/TodoPageKanban';
 import SettingsPage from './pages/SettingsPage';
-import UserManagementPage from './pages/UserManagementPage';
 import EmployeeWarningPage from './pages/EmployeeWarningPage';
 import KPIPageV2 from './pages/KPIPageV2';
-import WarningLettersPage from './pages/WarningLettersPage';
-import SP2DKPage from './pages/SP2DKPage';
 import ScreenMonitorPage from './pages/ScreenMonitorPage';
 import WorkHoursPage from './pages/WorkHoursPage';
 import RekapJobdeskPage from './pages/RekapJobdeskPage';
 import BillingPage from './pages/BillingPage';
 import StaffOutputMonitorPage from './pages/StaffOutputMonitorPage';
+import SuratDJPPage from './pages/SuratDJPPage';
+import PenggunaDivisiPage from './pages/PenggunaDivisiPage';
 import ActivityTracker from './ActivityTracker';
 import WelcomeWorkModal from './WelcomeWorkModal';
 
+const WORKER_ROLES = ['karyawan', 'sdm'];
+
+const fmtTime = (d) => new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+
+function fmtElapsed(since) {
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(since).getTime()) / 60000));
+  return `${Math.floor(mins / 60)} j ${mins % 60} m`;
+}
+
+// Status jam kerja yang selalu terlihat — sebelumnya clock-in gagal hanya
+// tercatat di console sehingga karyawan tidak tahu jam kerjanya hilang.
+function WorkStatus({ state, since, onRetry }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 60000);
+    return () => clearInterval(t);
+  }, []);
+
+  if (state === 'saving') {
+    return (
+      <span className="inline-flex items-center gap-2 rounded-full bg-secondary px-3 py-1.5 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Menyimpan jam masuk…
+      </span>
+    );
+  }
+  if (state === 'failed') {
+    return (
+      <span role="alert" className="inline-flex flex-wrap items-center gap-2 rounded-full border border-[#E9B8B0] bg-[#FDF0EE] py-1 pl-3 pr-1 text-sm text-[#7A1A10]">
+        <AlertCircle className="h-4 w-4" aria-hidden="true" />
+        Jam masuk belum tersimpan
+        <button type="button" onClick={onRetry} className="rounded-full bg-[#1A1D21] px-3 py-1 text-xs font-semibold text-white">
+          Coba lagi
+        </button>
+      </span>
+    );
+  }
+  if (state === 'saved' && since) {
+    return (
+      <span className="inline-flex items-center gap-2 rounded-full bg-[#E2F0EE] px-3 py-1.5 text-sm text-[#0B4F4A]">
+        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+        <span>
+          Bekerja sejak {fmtTime(since)} · {fmtElapsed(since)}
+          <span className="sr-only">, tercatat di server</span>
+        </span>
+      </span>
+    );
+  }
+  return null;
+}
+
+// Navigasi bawah khusus karyawan di HP (sesuai desain Mobile — Hari Ini)
+const MOBILE_TABS = [
+  { id: 'home', label: 'Hari Ini', icon: Clock },
+  { id: 'jobdesk', label: 'Pekerjaan', icon: CheckSquare },
+  { id: 'kpi', label: 'KPI', icon: BarChart3 },
+  { id: 'chat', label: 'Pesan', icon: MessageSquare },
+];
+
 export default function DashboardApp({ setIsLoggedIn }) {
   const [currentUser, setCurrentUser] = useState(null);
-  const [isWorkStarted, setIsWorkStarted] = useState(false);
-  const [workStartTime, setWorkStartTime] = useState(null);
-  const [currentPage, setCurrentPage] = useState('home');
+  const [route, setRoute] = useState({ id: 'home', sub: null });
   const [socket, setSocket] = useState(null);
   const [notifications, setNotifications] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showJobdeskModal, setShowJobdeskModal] = useState(false);
   const [checkingJobdesks, setCheckingJobdesks] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [suratMenuOpen, setSuratMenuOpen] = useState(false);
+
+  // Jam kerja: 'unknown' (sedang dicek) | 'none' | 'saving' | 'saved' | 'failed'
+  const [workState, setWorkState] = useState('unknown');
+  const [workStartTime, setWorkStartTime] = useState(null);
+
+  // --- Routing berbasis URL -------------------------------------------------
+
+  const applyPath = useCallback((role) => {
+    const { page, sub } = parsePath(window.location.pathname);
+    if (!page) {
+      window.history.replaceState(null, '', '/');
+      setRoute({ id: 'home', sub: null });
+      return;
+    }
+    if (role && !canAccess(page, role)) {
+      toast.error('Anda tidak punya akses ke halaman itu');
+      window.history.replaceState(null, '', '/');
+      setRoute({ id: 'home', sub: null });
+      return;
+    }
+    setRoute({ id: page.id, sub });
+  }, []);
+
+  const navigate = useCallback((id, sub = null) => {
+    const page = findPage(id);
+    if (!page) return;
+    const path = pathFor(id, sub);
+    if (path !== window.location.pathname) window.history.pushState(null, '', path);
+    setRoute({ id: page.id, sub: parsePath(path).sub });
+    setMobileMenuOpen(false);
+    window.scrollTo(0, 0);
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => applyPath(currentUser?.role);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [applyPath, currentUser?.role]);
+
+  // --- Inisialisasi ---------------------------------------------------------
 
   useEffect(() => {
     const user = getUser();
     setCurrentUser(user);
+    applyPath(user?.role);
 
-    // Fetch current user info
     authAPI.getMe().then(userData => {
       setCurrentUser(userData);
     }).catch(err => {
@@ -103,14 +172,13 @@ export default function DashboardApp({ setIsLoggedIn }) {
         if (socketInstance) {
           setSocket(socketInstance);
 
-          // Listen for notifications
           socketInstance.on('notification', (notification) => {
             setNotifications(prev => [notification, ...prev]);
             toast.info(notification.title, { description: notification.message });
           });
 
           // Activity tracking for karyawan/sdm
-          if (user && ['karyawan', 'sdm'].includes(user.role)) {
+          if (user && WORKER_ROLES.includes(user.role)) {
             const emitActivity = () => {
               socketInstance.emit('activity:online', {
                 userId: user.id,
@@ -128,16 +196,33 @@ export default function DashboardApp({ setIsLoggedIn }) {
       } catch (error) {
         console.warn('Socket.io not available, continuing without real-time features');
       }
-    }, 1000); // Delay 1 second
+    }, 1000);
 
-    // Fetch initial notifications
     notificationAPI.getAll().then(data => {
       setNotifications(data.notifications || []);
     }).catch(err => {
       console.error('Failed to fetch notifications:', err);
     });
 
-    // Check if user has jobdesks (for karyawan)
+    // Sudah clock-in sebelumnya (mis. refresh halaman)? Jangan tanya ulang.
+    if (user && WORKER_ROLES.includes(user.role)) {
+      const today = new Date();
+      const yesterday = new Date(Date.now() - 86400000);
+      const iso = (d) => d.toLocaleDateString('en-CA');
+      workSessionAPI.getSessions({ startDate: iso(yesterday), endDate: iso(today) })
+        .then(data => {
+          if (data.activeSession) {
+            setWorkStartTime(data.activeSession.clock_in);
+            setWorkState('saved');
+          } else {
+            setWorkState('none');
+          }
+        })
+        .catch(() => setWorkState('none'));
+    } else {
+      setWorkState('none');
+    }
+
     if (user && user.role === 'karyawan') {
       jobdeskAPI.getAll().then(data => {
         const jobdesks = data.jobdesks || [];
@@ -154,435 +239,240 @@ export default function DashboardApp({ setIsLoggedIn }) {
     }
 
     return () => {
+      clearTimeout(socketTimer);
       disconnectSocket();
     };
+  }, [applyPath]);
+
+  // --- Jam kerja ------------------------------------------------------------
+
+  const saveClockIn = useCallback(async (mood) => {
+    setWorkState('saving');
+    try {
+      const res = await workSessionAPI.clockIn({ mood, source: 'browser' });
+      setWorkStartTime(res?.session?.clock_in || new Date().toISOString());
+      setWorkState('saved');
+    } catch (err) {
+      console.error('Clock-in error:', err);
+      setWorkStartTime((t) => t || new Date().toISOString());
+      setWorkState('failed');
+      toast.error('Jam masuk belum tersimpan', {
+        description: 'Periksa koneksi internet, lalu tekan "Coba lagi".',
+      });
+    }
   }, []);
 
   const handleStartWork = (mood) => {
-    setIsWorkStarted(true);
-    setWorkStartTime(Date.now());
-
-    // Emit mood & start-working to server
     const sock = initSocket();
     if (sock?.connected) {
       sock.emit('activity:start-working', { mood });
     } else if (sock) {
-      sock.on('connect', () => {
+      sock.once('connect', () => {
         sock.emit('activity:start-working', { mood });
       });
     }
-
-    // Clock-in via API (persists to database)
-    workSessionAPI.clockIn({ mood, source: 'browser' }).catch(err => {
-      console.error('Clock-in error:', err);
-    });
+    saveClockIn(mood);
   };
 
   const handleLogout = () => {
     removeToken();
     removeUser();
     disconnectSocket();
+    window.history.replaceState(null, '', '/');
     setIsLoggedIn(false);
     toast.success('Logout berhasil');
   };
 
   const unreadCount = notifications.filter(n => !n.read).length;
+  const currentPage = useMemo(() => findPage(route.id), [route.id]);
 
-  const menuItems = [
-    { id: 'home', label: 'Dashboard', icon: Home, roles: ['super_admin', 'owner', 'pengurus', 'sdm', 'karyawan'] },
-    { id: 'jobdesk', label: 'Jobdesk', icon: ClipboardList, roles: ['super_admin', 'owner', 'pengurus', 'sdm', 'karyawan'] },
-    { id: 'kpi', label: 'KPI', icon: BarChart3, roles: ['super_admin', 'owner', 'pengurus', 'sdm', 'karyawan'] },
-    {
-      id: 'surat',
-      label: 'Surat',
-      icon: FileText,
-      roles: ['super_admin', 'owner', 'pengurus', 'sdm'],
-      submenu: [
-        { id: 'warning-letters', label: 'Surat Teguran', icon: FileWarning, roles: ['super_admin', 'owner', 'pengurus'] },
-        { id: 'sp2dk', label: 'SP2DK', icon: Mail, roles: ['super_admin', 'owner', 'pengurus'] },
-        { id: 'employee-warnings', label: 'SP Karyawan', icon: AlertTriangle, roles: ['super_admin', 'owner', 'sdm'] },
-      ]
-    },
-    {
-      id: 'monitoring',
-      label: 'Monitoring',
-      icon: Eye,
-      roles: ['super_admin', 'owner', 'pengurus', 'sdm'],
-      submenu: [
-        { id: 'monitor', label: 'Monitor Layar', icon: Monitor, roles: ['super_admin', 'owner'] },
-        { id: 'work-hours', label: 'Jam Kerja', icon: Clock, roles: ['super_admin', 'owner', 'sdm'] },
-        { id: 'rekap-jobdesk', label: 'Rekap Hasil Jobdesk', icon: FileText, roles: ['super_admin', 'owner', 'pengurus'] },
-        { id: 'billing', label: 'Billing Klien', icon: Receipt, roles: ['super_admin', 'owner', 'pengurus'] },
-        { id: 'staff-output', label: 'Output Staff', icon: BarChart2, roles: ['super_admin', 'owner', 'pengurus'] },
-      ]
-    },
-    {
-      id: 'manajemen',
-      label: 'Manajemen',
-      icon: Building2,
-      roles: ['super_admin', 'owner', 'pengurus', 'sdm'],
-      submenu: [
-        { id: 'users', label: 'User', icon: Users, roles: ['super_admin', 'owner', 'pengurus'] },
-        { id: 'divisions', label: 'Divisi', icon: Users, roles: ['super_admin', 'owner', 'pengurus', 'sdm'] },
-      ]
-    },
-    { id: 'todo', label: 'To-Do', icon: CheckSquare, roles: ['super_admin', 'owner', 'pengurus', 'sdm', 'karyawan'] },
-    { id: 'settings', label: 'Pengaturan', icon: Settings, roles: ['super_admin', 'owner', 'pengurus', 'sdm', 'karyawan'] },
-  ];
+  const blocked = !!(currentUser && currentPage && !canAccess(currentPage, currentUser.role));
 
-  // Get page label for activity tracking
-  const getPageLabel = (pageId) => {
-    for (const item of menuItems) {
-      if (item.id === pageId) return item.label;
-      if (item.submenu) {
-        const sub = item.submenu.find(s => s.id === pageId);
-        if (sub) return sub.label;
-      }
+  useEffect(() => {
+    if (currentUser && currentPage) {
+      document.title = `${pageLabel(currentPage, currentUser.role)} · Kolaborasi`;
     }
-    return 'Dashboard';
-  };
+  }, [currentUser, currentPage]);
 
-  // Check if current page is in a submenu
-  const isInSubmenu = (parentId) => {
-    const parent = menuItems.find(item => item.id === parentId);
-    return parent?.submenu?.some(sub => sub.id === currentPage) || false;
-  };
-
-  const filteredMenuItems = currentUser 
-    ? menuItems.filter(item => item.roles.includes(currentUser.role))
-    : [];
+  // Peran bisa berubah setelah getMe() — keluarkan dari halaman yang tak diizinkan
+  useEffect(() => {
+    if (blocked) navigate('home');
+  }, [blocked, navigate]);
 
   const renderPage = () => {
-    switch (currentPage) {
-      case 'home':
-        // Show KaryawanDashboard for karyawan role, DashboardHome for others
-        return currentUser.role === 'karyawan'
-          ? <KaryawanDashboard user={currentUser} />
-          : <DashboardHome user={currentUser} />;
-      case 'jobdesk':
-        return <JobdeskPage user={currentUser} />;
-      case 'kpi':
-        return <KPIPageV2 user={currentUser} />;
-      case 'warning-letters':
-        return <WarningLettersPage user={currentUser} />;
-      case 'sp2dk':
-        return <SP2DKPage user={currentUser} />;
-      case 'employee-warnings':
-        return <EmployeeWarningPage user={currentUser} />;
-      case 'monitor':
-        return <ScreenMonitorPage user={currentUser} />;
-      case 'work-hours':
-        return <WorkHoursPage user={currentUser} />;
-      case 'users':
-        return <UserManagementPage user={currentUser} />;
-      case 'divisions':
-        return <DivisionPage user={currentUser} />;
-      case 'chat':
-        return <ChatPage user={currentUser} socket={socket} />;
-      case 'rekap-jobdesk':
-        return <RekapJobdeskPage user={currentUser} />;
-      case 'billing':
-        return <BillingPage user={currentUser} />;
-      case 'staff-output':
-        return <StaffOutputMonitorPage user={currentUser} />;
-      case 'todo':
-        return <TodoPageKanban user={currentUser} />;
-      case 'settings':
-        return <SettingsPage user={currentUser} />;
+    const user = currentUser;
+    const subProps = { sub: route.sub, onSubChange: (s) => navigate(route.id, s) };
+    switch (route.id) {
+      case 'jobdesk': return <JobdeskPage user={user} />;
+      case 'todo': return <TodoPageKanban user={user} />;
+      case 'rekap-jobdesk': return <RekapJobdeskPage user={user} />;
+      case 'staff-output': return <StaffOutputMonitorPage user={user} />;
+      case 'surat-djp': return <SuratDJPPage user={user} {...subProps} />;
+      case 'billing': return <BillingPage user={user} />;
+      case 'kpi': return <KPIPageV2 user={user} />;
+      case 'work-hours': return <WorkHoursPage user={user} />;
+      case 'monitor': return <ScreenMonitorPage user={user} />;
+      case 'employee-warnings': return <EmployeeWarningPage user={user} />;
+      case 'chat': return <ChatPage user={user} socket={socket} />;
+      case 'pengguna': return <PenggunaDivisiPage user={user} {...subProps} />;
+      case 'settings': return <SettingsPage user={user} />;
       default:
-        return currentUser.role === 'karyawan'
-          ? <KaryawanDashboard user={currentUser} />
-          : <DashboardHome user={currentUser} />;
-    }
-  };
-
-  const getRoleBadgeColor = (role) => {
-    switch (role) {
-      case 'super_admin': return 'bg-purple-100 text-purple-800';
-      case 'owner': return 'bg-amber-100 text-amber-800';
-      case 'pengurus': return 'bg-blue-100 text-blue-800';
-      case 'sdm': return 'bg-green-100 text-green-800';
-      case 'karyawan': return 'bg-gray-100 text-gray-800';
-      default: return 'bg-gray-100 text-gray-800';
-    }
-  };
-
-  const getRoleLabel = (role) => {
-    switch (role) {
-      case 'super_admin': return 'Super Admin';
-      case 'owner': return 'Owner';
-      case 'pengurus': return 'Pengurus';
-      case 'sdm': return 'SDM';
-      case 'karyawan': return 'Karyawan';
-      default: return role;
+        return user.role === 'karyawan'
+          ? <KaryawanDashboard user={user} />
+          : <DashboardHome user={user} />;
     }
   };
 
   if (!currentUser || checkingJobdesks) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="animate-pulse text-gray-600">Memuat...</div>
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <div className="animate-pulse text-muted-foreground">Memuat...</div>
       </div>
     );
   }
 
+  if (blocked) return null;
+
+  const isWorker = WORKER_ROLES.includes(currentUser.role);
+  const title = currentPage ? pageLabel(currentPage, currentUser.role) : 'Kolaborasi';
+  const sidebar = (
+    <AppSidebar
+      user={currentUser}
+      currentId={route.id}
+      onNavigate={navigate}
+      onLogout={handleLogout}
+    />
+  );
+
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Top Navbar */}
-      <header className="bg-white border-b border-gray-200 sticky top-0 z-50">
-        <div className="px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
-            {/* Logo & Title */}
-            <div className="flex items-center space-x-3">
-              {/* Mobile Menu Button */}
-              <Button
-                variant="ghost"
-                size="icon"
-                className="md:hidden"
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              >
-                {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-              </Button>
-              
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 md:w-10 md:h-10 bg-gradient-to-br from-blue-600 to-blue-400 rounded-lg flex items-center justify-center">
-                  <Users className="w-4 h-4 md:w-6 md:h-6 text-white" />
-                </div>
-                <div className="hidden sm:block">
-                  <h1 className="text-lg md:text-xl font-bold text-gray-900">Workspace</h1>
-                  <p className="text-xs text-gray-500 hidden md:block">Sistem Kolaborasi</p>
-                </div>
+    <div className="min-h-screen bg-background text-foreground">
+      {/* Sidebar tetap di layar besar */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-border lg:block">
+        {sidebar}
+      </aside>
+
+      {/* Sidebar sebagai laci di layar kecil */}
+      <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+        <SheetContent side="left" className="w-72 max-w-[85vw] p-0">
+          <SheetTitle className="sr-only">Menu</SheetTitle>
+          {sidebar}
+        </SheetContent>
+      </Sheet>
+
+      <div className="lg:pl-64">
+        <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur">
+          <div className="flex min-h-16 flex-wrap items-center gap-3 px-4 py-2 sm:px-6 lg:px-8">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="lg:hidden"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Buka menu"
+            >
+              <Menu className="h-5 w-5" />
+            </Button>
+            <h1 className="min-w-0 flex-1 truncate font-display text-lg font-semibold sm:text-xl">{title}</h1>
+
+            {isWorker && (
+              <div className="order-last w-full sm:order-none sm:w-auto">
+                <WorkStatus state={workState} since={workStartTime} onRetry={() => saveClockIn(null)} />
               </div>
-            </div>
+            )}
 
-            {/* Desktop Navigation Menu */}
-            <nav className="hidden md:flex items-center space-x-1">
-              {filteredMenuItems.map(item => {
-                const Icon = item.icon;
-
-                // Handle submenu items (like Surat)
-                if (item.submenu) {
-                  const filteredSubmenu = item.submenu.filter(sub => sub.roles.includes(currentUser.role));
-                  if (filteredSubmenu.length === 0) return null;
-
-                  return (
-                    <DropdownMenu key={item.id}>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant={isInSubmenu(item.id) ? 'default' : 'ghost'}
-                          size="sm"
-                          className="flex items-center space-x-2"
-                        >
-                          <Icon className="w-4 h-4" />
-                          <span className="hidden lg:inline">{item.label}</span>
-                          <ChevronDown className="w-3 h-3" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start">
-                        {filteredSubmenu.map(subItem => {
-                          const SubIcon = subItem.icon;
-                          return (
-                            <DropdownMenuItem
-                              key={subItem.id}
-                              onClick={() => setCurrentPage(subItem.id)}
-                              className={currentPage === subItem.id ? 'bg-blue-50 text-blue-600' : ''}
-                            >
-                              <SubIcon className="w-4 h-4 mr-2" />
-                              {subItem.label}
-                            </DropdownMenuItem>
-                          );
-                        })}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  );
-                }
-
-                return (
-                  <Button
-                    key={item.id}
-                    variant={currentPage === item.id ? 'default' : 'ghost'}
-                    size="sm"
-                    onClick={() => setCurrentPage(item.id)}
-                    className="flex items-center space-x-2"
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span className="hidden lg:inline">{item.label}</span>
-                  </Button>
-                );
-              })}
-            </nav>
-
-            {/* Right Side */}
-            <div className="flex items-center space-x-2 md:space-x-3">
-              {/* Notifications */}
-              <DropdownMenu open={showNotifications} onOpenChange={setShowNotifications}>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" className="relative">
-                    <Bell className="w-5 h-5" />
-                    {unreadCount > 0 && (
-                      <span className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-xs rounded-full flex items-center justify-center">
-                        {unreadCount}
-                      </span>
-                    )}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-80">
-                  <DropdownMenuLabel>Notifikasi</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <div className="max-h-96 overflow-y-auto">
-                    {notifications.length === 0 ? (
-                      <div className="p-4 text-center text-sm text-gray-500">
-                        Tidak ada notifikasi
-                      </div>
-                    ) : (
-                      notifications.slice(0, 10).map(notif => (
-                        <DropdownMenuItem
-                          key={notif.id}
-                          className="flex flex-col items-start p-3 cursor-pointer"
-                          onClick={() => {
-                            if (!notif.read) {
-                              notificationAPI.markAsRead(notif.id).catch(err => {
-                                console.error('Failed to mark as read:', err);
-                              });
-                              setNotifications(prev => 
-                                prev.map(n => n.id === notif.id ? { ...n, read: true } : n)
-                              );
-                            }
-                          }}
-                        >
-                          <div className="flex items-start justify-between w-full">
-                            <p className="font-semibold text-sm">{notif.title}</p>
-                            {!notif.read && (
-                              <div className="w-2 h-2 bg-blue-600 rounded-full mt-1" />
-                            )}
-                          </div>
-                          <p className="text-xs text-gray-600 mt-1">{notif.message}</p>
-                          <p className="text-xs text-gray-400 mt-1">
-                            {new Date(notif.createdAt).toLocaleString('id-ID')}
-                          </p>
-                        </DropdownMenuItem>
-                      ))
-                    )}
-                  </div>
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-              {/* User Menu */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" className="flex items-center space-x-2">
-                    <Avatar className="w-8 h-8">
-                      <AvatarImage src={currentUser.profilePhoto} alt={currentUser.name} />
-                      <AvatarFallback className="bg-blue-600 text-white">
-                        {currentUser.name?.charAt(0).toUpperCase() || 'U'}
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="hidden lg:block text-left">
-                      <p className="text-sm font-medium">{currentUser.name}</p>
-                      <Badge className={`text-xs ${getRoleBadgeColor(currentUser.role)}`}>
-                        {getRoleLabel(currentUser.role)}
-                      </Badge>
-                    </div>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuLabel>
-                    <div>
-                      <p className="font-semibold">{currentUser.name}</p>
-                      <p className="text-xs text-gray-500">{currentUser.email}</p>
-                    </div>
-                  </DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => setCurrentPage('settings')}>
-                    <Settings className="w-4 h-4 mr-2" />
-                    Pengaturan
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={handleLogout} className="text-red-600">
-                    <LogOut className="w-4 h-4 mr-2" />
-                    Logout
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Mobile Menu */}
-      {mobileMenuOpen && (
-        <div className="md:hidden bg-white border-b border-gray-200 shadow-lg">
-          <nav className="px-4 py-2 space-y-1">
-            {filteredMenuItems.map(item => {
-              const Icon = item.icon;
-
-              // Handle submenu items (like Surat)
-              if (item.submenu) {
-                const filteredSubmenu = item.submenu.filter(sub => sub.roles.includes(currentUser.role));
-                if (filteredSubmenu.length === 0) return null;
-
-                return (
-                  <Collapsible key={item.id} open={suratMenuOpen} onOpenChange={setSuratMenuOpen}>
-                    <CollapsibleTrigger asChild>
-                      <Button
-                        variant={isInSubmenu(item.id) ? 'default' : 'ghost'}
-                        size="sm"
-                        className="w-full justify-between flex items-center"
-                      >
-                        <div className="flex items-center space-x-2">
-                          <Icon className="w-4 h-4" />
-                          <span>{item.label}</span>
-                        </div>
-                        {suratMenuOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-                      </Button>
-                    </CollapsibleTrigger>
-                    <CollapsibleContent className="pl-6 space-y-1 mt-1">
-                      {filteredSubmenu.map(subItem => {
-                        const SubIcon = subItem.icon;
-                        return (
-                          <Button
-                            key={subItem.id}
-                            variant={currentPage === subItem.id ? 'default' : 'ghost'}
-                            size="sm"
-                            onClick={() => {
-                              setCurrentPage(subItem.id);
-                              setMobileMenuOpen(false);
-                            }}
-                            className="w-full justify-start flex items-center space-x-2"
-                          >
-                            <SubIcon className="w-4 h-4" />
-                            <span>{subItem.label}</span>
-                          </Button>
-                        );
-                      })}
-                    </CollapsibleContent>
-                  </Collapsible>
-                );
-              }
-
-              return (
+            <DropdownMenu open={showNotifications} onOpenChange={setShowNotifications}>
+              <DropdownMenuTrigger asChild>
                 <Button
-                  key={item.id}
-                  variant={currentPage === item.id ? 'default' : 'ghost'}
-                  size="sm"
-                  onClick={() => {
-                    setCurrentPage(item.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className="w-full justify-start flex items-center space-x-2"
+                  variant="ghost"
+                  size="icon"
+                  className="relative"
+                  aria-label={unreadCount > 0 ? `Notifikasi, ${unreadCount} belum dibaca` : 'Notifikasi'}
                 >
-                  <Icon className="w-4 h-4" />
-                  <span>{item.label}</span>
+                  <Bell className="h-5 w-5" />
+                  {unreadCount > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[#B42318] px-1 text-xs text-white">
+                      {unreadCount}
+                    </span>
+                  )}
                 </Button>
-              );
-            })}
-          </nav>
-        </div>
-      )}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-80">
+                <DropdownMenuLabel>Notifikasi</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <div className="max-h-96 overflow-y-auto">
+                  {notifications.length === 0 ? (
+                    <div className="p-4 text-center text-sm text-muted-foreground">
+                      Tidak ada notifikasi
+                    </div>
+                  ) : (
+                    notifications.slice(0, 10).map(notif => (
+                      <DropdownMenuItem
+                        key={notif.id}
+                        className="flex cursor-pointer flex-col items-start p-3"
+                        onClick={() => {
+                          if (!notif.read) {
+                            notificationAPI.markAsRead(notif.id).catch(err => {
+                              console.error('Failed to mark as read:', err);
+                            });
+                            setNotifications(prev =>
+                              prev.map(n => n.id === notif.id ? { ...n, read: true } : n)
+                            );
+                          }
+                        }}
+                      >
+                        <div className="flex w-full items-start justify-between">
+                          <p className="text-sm font-semibold">{notif.title}</p>
+                          {!notif.read && (
+                            <div className="mt-1 h-2 w-2 rounded-full bg-primary" />
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground">{notif.message}</p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {new Date(notif.createdAt).toLocaleString('id-ID')}
+                        </p>
+                      </DropdownMenuItem>
+                    ))
+                  )}
+                </div>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </header>
 
-      {/* Main Content */}
-      <main className="p-4 sm:p-6 lg:p-8 pb-20 sm:pb-8">
-        {renderPage()}
-      </main>
+        <main className={`p-4 sm:p-6 lg:p-8 ${currentUser.role === 'karyawan' ? 'pb-24 lg:pb-8' : ''}`}>
+          {renderPage()}
+        </main>
+      </div>
+
+      {/* Navigasi bawah untuk karyawan di HP */}
+      {currentUser.role === 'karyawan' && (
+        <nav aria-label="Menu cepat" className="fixed inset-x-0 bottom-0 z-20 flex border-t border-border bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
+          {MOBILE_TABS.map(({ id, label, icon: Icon }) => {
+            const on = route.id === id;
+            return (
+              <a
+                key={id}
+                href={pathFor(id)}
+                onClick={(e) => { e.preventDefault(); navigate(id); }}
+                aria-current={on ? 'page' : undefined}
+                className={`flex min-h-[56px] flex-1 flex-col items-center justify-center gap-1 text-xs ${
+                  on ? 'font-semibold text-[#0B4F4A]' : 'text-muted-foreground'
+                }`}
+              >
+                <Icon className="h-[22px] w-[22px]" aria-hidden="true" />
+                {label}
+              </a>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="flex min-h-[56px] flex-1 flex-col items-center justify-center gap-1 text-xs text-muted-foreground"
+          >
+            <Menu className="h-[22px] w-[22px]" aria-hidden="true" />
+            Lainnya
+          </button>
+        </nav>
+      )}
 
       {/* Jobdesk Modal untuk Karyawan */}
       {currentUser.role === 'karyawan' && (
@@ -591,10 +481,10 @@ export default function DashboardApp({ setIsLoggedIn }) {
             <DialogHeader>
               <DialogTitle>Selamat Datang!</DialogTitle>
               <DialogDescription>
-                Anda belum memiliki jobdesk. Silakan hubungi pengurus atau admin untuk mendapatkan jobdesk Anda.
+                Anda belum memiliki pekerjaan. Silakan hubungi pengurus atau admin untuk mendapatkan pekerjaan Anda.
               </DialogDescription>
             </DialogHeader>
-            <div className="flex justify-end space-x-2 mt-4">
+            <div className="mt-4 flex justify-end space-x-2">
               <Button onClick={() => setShowJobdeskModal(false)}>
                 Mengerti
               </Button>
@@ -603,71 +493,12 @@ export default function DashboardApp({ setIsLoggedIn }) {
         </Dialog>
       )}
 
-      {/* Welcome Work Modal for karyawan/sdm */}
-      {['karyawan', 'sdm'].includes(currentUser.role) && !isWorkStarted && (
+      {/* Modal mulai kerja — hanya bila belum ada sesi kerja terbuka */}
+      {isWorker && workState === 'none' && (
         <WelcomeWorkModal user={currentUser} onStartWork={handleStartWork} />
       )}
 
-      {/* Activity Tracker for employees */}
-      <ActivityTracker user={currentUser} currentPage={currentPage} pageLabel={getPageLabel(currentPage)} isWorking={isWorkStarted} workStartTime={workStartTime} />
-
-      {/* Mobile Navigation */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 px-4 py-2">
-        <div className="flex justify-around">
-          {filteredMenuItems.slice(0, 5).map(item => {
-            const Icon = item.icon;
-
-            // Handle submenu items (like Surat) - show dropdown on mobile bottom nav
-            if (item.submenu) {
-              const filteredSubmenu = item.submenu.filter(sub => sub.roles.includes(currentUser.role));
-              if (filteredSubmenu.length === 0) return null;
-
-              return (
-                <DropdownMenu key={item.id}>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant={isInSubmenu(item.id) ? 'default' : 'ghost'}
-                      size="sm"
-                      className="flex flex-col items-center space-y-1 h-auto py-2"
-                    >
-                      <Icon className="w-5 h-5" />
-                      <span className="text-xs">{item.label}</span>
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="center" side="top">
-                    {filteredSubmenu.map(subItem => {
-                      const SubIcon = subItem.icon;
-                      return (
-                        <DropdownMenuItem
-                          key={subItem.id}
-                          onClick={() => setCurrentPage(subItem.id)}
-                          className={currentPage === subItem.id ? 'bg-blue-50 text-blue-600' : ''}
-                        >
-                          <SubIcon className="w-4 h-4 mr-2" />
-                          {subItem.label}
-                        </DropdownMenuItem>
-                      );
-                    })}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              );
-            }
-
-            return (
-              <Button
-                key={item.id}
-                variant={currentPage === item.id ? 'default' : 'ghost'}
-                size="sm"
-                onClick={() => setCurrentPage(item.id)}
-                className="flex flex-col items-center space-y-1 h-auto py-2"
-              >
-                <Icon className="w-5 h-5" />
-                <span className="text-xs">{item.label}</span>
-              </Button>
-            );
-          })}
-        </div>
-      </div>
+      <ActivityTracker user={currentUser} currentPage={route.id} pageLabel={title} />
     </div>
   );
 }

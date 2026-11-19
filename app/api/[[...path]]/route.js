@@ -48,11 +48,35 @@ async function handleCreateUser(request) {
     }
 
     const body = await request.json();
-    const { email, password, name, role, divisionId } = body;
+    let { email, password, name, role, divisionId } = body;
+    email = sanitizeEmail(email);
+    name = sanitizeString(name);
 
-    if (!email || !password || !name || !role) {
+    if (!email || !password || !name || !role || !validators.email(email)) {
       return NextResponse.json(
         { error: 'Missing required fields' },
+        { status: 400 }
+      );
+    }
+
+    // Peran yang boleh dibuat bergantung peran pembuat: hanya Super Admin yang
+    // boleh membuat Super Admin, dan Pengurus tidak boleh membuat Owner.
+    const CREATABLE_ROLES = {
+      super_admin: ['super_admin', 'owner', 'pengurus', 'sdm', 'karyawan'],
+      owner: ['owner', 'pengurus', 'sdm', 'karyawan'],
+      pengurus: ['pengurus', 'sdm', 'karyawan'],
+    };
+    if (!(CREATABLE_ROLES[authUser.role] || []).includes(role)) {
+      return NextResponse.json(
+        { error: 'Anda tidak boleh membuat pengguna dengan peran tersebut' },
+        { status: 403 }
+      );
+    }
+
+    const passwordValidation = validatePasswordStrength(password);
+    if (!passwordValidation.isValid) {
+      return NextResponse.json(
+        { error: 'Password tidak memenuhi kriteria keamanan', details: passwordValidation.errors },
         { status: 400 }
       );
     }
@@ -111,77 +135,6 @@ async function handleCreateUser(request) {
     console.error('Create user error:', error);
     return NextResponse.json(
       { error: 'Failed to create user' },
-      { status: 500 }
-    );
-  }
-}
-
-async function handleRegister(request) {
-  try {
-    const body = await request.json();
-    let { email, password, name, role, divisionId } = body;
-
-    // Sanitize inputs
-    email = sanitizeEmail(email);
-    name = sanitizeString(name);
-    role = sanitizeString(role);
-
-    // Basic field validation
-    if (!email || !password || !name || !role || !validators.email(email)) {
-      return NextResponse.json(
-        { error: 'Missing or invalid required fields' },
-        { status: 400 }
-      );
-    }
-
-    // Strong password validation with detailed feedback
-    const passwordValidation = validatePasswordStrength(password);
-    if (!passwordValidation.isValid) {
-      return NextResponse.json(
-        {
-          error: 'Password tidak memenuhi kriteria keamanan',
-          details: passwordValidation.errors
-        },
-        { status: 400 }
-      );
-    }
-
-    // Check if user already exists
-    const existingUser = await query(
-      'SELECT id FROM users WHERE email = $1',
-      [email]
-    );
-    if (existingUser.rows.length > 0) {
-      return NextResponse.json(
-        { error: 'Email already registered' },
-        { status: 400 }
-      );
-    }
-
-    // Hash password
-    const hashedPassword = await bcrypt.hash(password, 10);
-
-    // Generate 2FA secret
-    const secret = speakeasy.generateSecret({
-      name: `Workspace (${email})`,
-      length: 32
-    });
-
-    const result = await query(
-      `INSERT INTO users (email, password, name, role, division_id, two_factor_secret)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id`,
-      [email, hashedPassword, name, role, divisionId || null, secret.base32]
-    );
-
-    return NextResponse.json({
-      message: 'User registered successfully',
-      userId: result.rows[0].id
-    });
-  } catch (error) {
-    console.error('Register error:', error);
-    return NextResponse.json(
-      { error: 'Registration failed' },
       { status: 500 }
     );
   }
@@ -2058,10 +2011,6 @@ async function handleGetKPI(request) {
        WHERE user_id = $1 AND date >= $2 AND date <= $3`,
       [userId, dateStart, dateEnd]
     );
-    // Kode monitor = kunci menyambung pemantauan layar: hanya untuk yang
-    // memang berhak memantau (Owner/Super Admin).
-    const canSeeMonitorCode = hasPermission(user.role, ['super_admin', 'owner']);
-
     const totalLogs = parseInt(logsResult.rows[0].count);
     const totalHours = parseFloat(logsResult.rows[0].total_hours);
 
@@ -2108,6 +2057,10 @@ async function handleGetUsers(request) {
        WHERE is_active = TRUE
        ORDER BY name ASC`
     );
+
+    // Kode monitor = kunci menyambung pemantauan layar: hanya untuk yang
+    // memang berhak memantau (Owner/Super Admin).
+    const canSeeMonitorCode = hasPermission(user.role, ['super_admin', 'owner']);
 
     const users = result.rows.map(u => ({
       id: u.id,
@@ -6005,10 +5958,6 @@ async function handleMonitorConnect(request) {
   } catch (error) {
     console.error('Monitor connect error:', error);
     return NextResponse.json({ error: 'Failed to connect' }, { status: 500 });
-    if (user.userId !== userId && !hasPermission(user.role, ['super_admin', 'owner'])) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
-    }
-
   }
 }
 
@@ -6020,6 +5969,57 @@ async function handleMonitorDisconnect(request) {
     if (!user || !hasPermission(user.role, ['super_admin', 'owner'])) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
+
+    let sessionId = null;
+    try {
+      const body = await request.json();
+      sessionId = body?.sessionId || null;
+    } catch {
+      // body opsional — tanpa sessionId berarti tutup semua sesi admin ini
+    }
+
+    const result = sessionId
+      ? await query(
+          `UPDATE screen_sessions SET status = 'ended', ended_at = NOW()
+           WHERE id = $1 AND admin_id = $2 AND status = 'active' RETURNING id`,
+          [sessionId, user.userId]
+        )
+      : await query(
+          `UPDATE screen_sessions SET status = 'ended', ended_at = NOW()
+           WHERE admin_id = $1 AND status = 'active' RETURNING id`,
+          [user.userId]
+        );
+
+    return NextResponse.json({ success: true, endedSessions: result.rowCount });
+  } catch (error) {
+    console.error('Monitor disconnect error:', error);
+    return NextResponse.json({ error: 'Failed to end session' }, { status: 500 });
+  }
+}
+
+// Get monitor code for a user
+async function handleGetMonitorCode(request, userId) {
+  try {
+    const user = verifyToken(request);
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (user.userId !== userId && !hasPermission(user.role, ['super_admin', 'owner'])) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    }
+
+    const result = await query('SELECT monitor_code FROM users WHERE id = $1', [userId]);
+    if (result.rows.length === 0) {
+      return NextResponse.json({ error: 'User not found' }, { status: 404 });
+    }
+
+    return NextResponse.json({ monitorCode: result.rows[0].monitor_code });
+  } catch (error) {
+    return NextResponse.json({ error: 'Failed to get monitor code' }, { status: 500 });
+  }
+}
+
 // Ringkasan aplikasi yang dipakai karyawan pada satu hari (WIB).
 // Owner/Super Admin boleh melihat siapa saja; karyawan boleh melihat miliknya.
 // GET /api/monitor/app-activity?userId=...&date=YYYY-MM-DD
@@ -6088,53 +6088,6 @@ async function handleGetAppActivity(request) {
   } catch (error) {
     console.error('Get app activity error:', error);
     return NextResponse.json({ error: 'Gagal memuat aktivitas aplikasi' }, { status: 500 });
-  }
-}
-
-
-    let sessionId = null;
-    try {
-      const body = await request.json();
-      sessionId = body?.sessionId || null;
-    } catch {
-      // body opsional — tanpa sessionId berarti tutup semua sesi admin ini
-    }
-
-    const result = sessionId
-      ? await query(
-          `UPDATE screen_sessions SET status = 'ended', ended_at = NOW()
-           WHERE id = $1 AND admin_id = $2 AND status = 'active' RETURNING id`,
-          [sessionId, user.userId]
-        )
-      : await query(
-          `UPDATE screen_sessions SET status = 'ended', ended_at = NOW()
-           WHERE admin_id = $1 AND status = 'active' RETURNING id`,
-          [user.userId]
-        );
-
-    return NextResponse.json({ success: true, endedSessions: result.rowCount });
-  } catch (error) {
-    console.error('Monitor disconnect error:', error);
-    return NextResponse.json({ error: 'Failed to end session' }, { status: 500 });
-  }
-}
-
-// Get monitor code for a user
-async function handleGetMonitorCode(request, userId) {
-  try {
-    const user = verifyToken(request);
-    if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const result = await query('SELECT monitor_code FROM users WHERE id = $1', [userId]);
-    if (result.rows.length === 0) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 });
-    }
-
-    return NextResponse.json({ monitorCode: result.rows[0].monitor_code });
-  } catch (error) {
-    return NextResponse.json({ error: 'Failed to get monitor code' }, { status: 500 });
   }
 }
 
@@ -7168,7 +7121,6 @@ export async function GET(request, { params }) {
     // Notifications
     if (path === 'notifications') return handleGetNotifications(request);
 
-    if (path === 'monitor/app-activity') return handleGetAppActivity(request);
     // Attachments
     if (path.startsWith('jobdesks/') && path.endsWith('/attachments')) {
       const jobdeskId = path.split('/')[1];
@@ -7216,6 +7168,7 @@ export async function GET(request, { params }) {
 
     // Screen Monitoring
     if (path === 'monitor/sessions') return handleGetMonitorSessions(request);
+    if (path === 'monitor/app-activity') return handleGetAppActivity(request);
 
     // Work Sessions
     if (path === 'work-sessions') return handleGetWorkSessions(request);
@@ -7250,7 +7203,7 @@ export async function POST(request, { params }) {
 
   try {
     // Auth
-    if (path === 'auth/register') return handleRegister(request);
+    // auth/register sengaja dihapus: akun hanya dibuat admin lewat POST /users
     if (path === 'auth/login') return handleLogin(request);
     if (path === 'auth/2fa/enable') return handleEnable2FA(request);
 
