@@ -31,6 +31,7 @@ import AppSidebar from './AppSidebar';
 import KaryawanHome from './dashboard/KaryawanHome';
 import AdminHome from './dashboard/AdminHome';
 import WorkPage from './work/WorkPage';
+import ClientsPage from './clients/ClientsPage';
 import ChatPage from './pages/ChatPage';
 import SettingsPage from './pages/SettingsPage';
 import EmployeeWarningPage from './pages/EmployeeWarningPage';
@@ -307,6 +308,7 @@ export default function DashboardApp({ setIsLoggedIn }) {
     const subProps = { sub: route.sub, onSubChange: (s) => navigate(route.id, s) };
     switch (route.id) {
       case 'jobdesk': return <WorkPage user={user} onNavigate={navigate} {...subProps} />;
+      case 'klien': return <ClientsPage user={user} onNavigate={navigate} {...subProps} />;
       case 'rekap-jobdesk': return <RekapJobdeskPage user={user} />;
       case 'staff-output': return <StaffOutputMonitorPage user={user} />;
       case 'surat-djp': return <SuratDJPPage user={user} {...subProps} />;

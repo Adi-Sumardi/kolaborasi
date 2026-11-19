@@ -63,6 +63,9 @@ function getDaysLeft(dueDate) {
 
 const currentMonth = new Date().getMonth() + 1;
 const currentYear = new Date().getFullYear();
+// Invoice dikirim tgl 13 bulan berikutnya → bulan ini menagih periode bulan lalu
+const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
 
 // Upload panel untuk satu billing record
 function UploadPanel({ rec, onUploaded }) {
@@ -158,8 +161,8 @@ export default function BillingPage({ user }) {
   const [records, setRecords] = useState([]);
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [filterMonth, setFilterMonth] = useState(String(currentMonth));
-  const [filterYear, setFilterYear] = useState(String(currentYear));
+  const [filterMonth, setFilterMonth] = useState(String(prevMonth));
+  const [filterYear, setFilterYear] = useState(String(prevYear));
   const [filterStatus, setFilterStatus] = useState('all');
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -167,7 +170,7 @@ export default function BillingPage({ user }) {
   const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
-    clientId: '', periodMonth: String(currentMonth), periodYear: String(currentYear),
+    clientId: '', periodMonth: String(prevMonth), periodYear: String(prevYear),
     amount: '', invoiceNumber: '', notes: '',
     billingSentDate: '', paymentReceivedDate: '',
   });

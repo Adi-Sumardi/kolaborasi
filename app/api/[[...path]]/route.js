@@ -11,6 +11,7 @@ import { sendSubmissionNotificationEmail } from '@/lib/emailService';
 import { getVapidPublicKey, sendPushNotification, sendBulkPushNotifications } from '@/lib/push-notifications';
 import { buildDashboard } from '@/lib/dashboard';
 import { listWork } from '@/lib/work';
+import { clientOverview, clientObligations, canSeeClient } from '@/lib/clients';
 import { taskDeadline, lateness } from '@/lib/task-deadline-rule';
 import fs from 'fs/promises';
 import path from 'path';
@@ -3906,6 +3907,7 @@ async function handleGetClient(request, clientId) {
       client: {
         id: c.id,
         name: c.name,
+        groupName: c.group_name,
         npwp: c.npwp,
         address: c.address,
         contactPerson: c.contact_person,
@@ -5990,6 +5992,33 @@ async function handleGetMonitorCode(request, userId) {
   }
 }
 
+// Ringkasan per klien untuk halaman Klien (lihat lib/clients.js)
+async function handleClientOverview(request) {
+  try {
+    const user = verifyToken(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return NextResponse.json(await clientOverview(user));
+  } catch (error) {
+    console.error('Client overview error:', error);
+    return NextResponse.json({ error: 'Gagal memuat ringkasan klien' }, { status: 500 });
+  }
+}
+
+// Kalender kewajiban pajak satu klien: GET /api/clients/:id/obligations?year=2026
+async function handleClientObligations(request, clientId) {
+  try {
+    const user = verifyToken(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (!/^[0-9a-f-]{36}$/i.test(clientId)) return NextResponse.json({ error: 'ID klien tidak valid' }, { status: 400 });
+    if (!(await canSeeClient(user, clientId))) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    const year = parseInt(new URL(request.url).searchParams.get('year')) || new Date().getFullYear();
+    return NextResponse.json(await clientObligations(clientId, year));
+  } catch (error) {
+    console.error('Client obligations error:', error);
+    return NextResponse.json({ error: 'Gagal memuat kewajiban pajak' }, { status: 500 });
+  }
+}
+
 // Daftar pekerjaan untuk halaman Pekerjaan (lihat lib/work.js)
 // GET /api/work?status=open|overdue|pending|in_progress|completed|all
 //               &periodMonth=&periodYear=&assignee=&search=
@@ -6003,6 +6032,7 @@ async function handleListWork(request) {
       periodMonth: parseInt(sp.get('periodMonth')) || null,
       periodYear: parseInt(sp.get('periodYear')) || null,
       assignee: /^[0-9a-f-]{36}$/i.test(sp.get('assignee') || '') ? sp.get('assignee') : null,
+      clientId: /^[0-9a-f-]{36}$/i.test(sp.get('clientId') || '') ? sp.get('clientId') : null,
       search: (sp.get('search') || '').trim().slice(0, 100) || null,
     };
     return NextResponse.json(await listWork(user, q));
@@ -7147,6 +7177,8 @@ export async function GET(request, { params }) {
 
     // Clients (Tax Consulting)
     if (path === 'clients') return handleGetClients(request);
+    if (path === 'clients/overview') return handleClientOverview(request);
+    if (path.match(/^clients\/[^/]+\/obligations$/)) return handleClientObligations(request, path.split('/')[1]);
     if (path.match(/^clients\/[^/]+$/)) {
       const clientId = path.split('/')[1];
       return handleGetClient(request, clientId);

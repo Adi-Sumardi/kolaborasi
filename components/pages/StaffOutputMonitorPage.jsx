@@ -1,6 +1,18 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { Fragment, useEffect, useState, useCallback } from 'react';
+import { taskDeadline } from '@/lib/task-deadline-rule';
+
+// Tanggal lokal → 'YYYY-MM-DD'. Jangan pakai toISOString(): di WIB (UTC+7)
+// tengah malam lokal jatuh ke hari sebelumnya di UTC, sehingga JT 15 Nov
+// sempat tampil sebagai 14 Nov dan keterlambatan terhitung 1 hari lebih.
+const localKey = (d) => (d
+  ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  : null);
+
+// JT lapor per jenis pajak mengikuti aturan tunggal (PPh tgl 20, PPN tgl 28+7)
+const jtLaporKey = (taxKey, m, y) => localKey(taskDeadline(taxKey, Number(m), Number(y)));
+const jtLaporLabel = (taxKey) => (taxKey === 'ppn' ? 'JT: tgl 28 + 7 hr' : 'JT: tgl 20');
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { monitoringAPI, userAPI } from '@/lib/api';
@@ -132,12 +144,15 @@ function rowStatus(row) {
 
 const currentMonth = new Date().getMonth() + 1;
 const currentYear = new Date().getFullYear();
+// Pekerjaan bulan ini adalah untuk periode pajak bulan lalu → jadikan bawaan
+const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
 
 export default function StaffOutputMonitorPage({ user }) {
   const [picList, setPicList] = useState([]);
   const [selectedPic, setSelectedPic] = useState('all');
-  const [filterMonth, setFilterMonth] = useState(String(currentMonth));
-  const [filterYear, setFilterYear] = useState(String(currentYear));
+  const [filterMonth, setFilterMonth] = useState(String(prevMonth));
+  const [filterYear, setFilterYear] = useState(String(prevYear));
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -585,11 +600,11 @@ export default function StaffOutputMonitorPage({ user }) {
                       {/* Row 2: sub-headers */}
                       <tr>
                         {TAX_COLS.map(tax => (
-                          <>
-                            <th key={tax.key+'-kirim'} className="border bg-blue-500 text-white px-1 py-1 text-center min-w-[90px]">Tgl Kirim<br/><span className="font-normal opacity-80">JT: tgl 13</span></th>
-                            <th key={tax.key+'-bayar'} className="border bg-blue-500 text-white px-1 py-1 text-center min-w-[90px]">Tgl Bayar<br/><span className="font-normal opacity-80">{fmtJtBayar(tax.jtBayarType, filterMonth, filterYear)}</span></th>
-                            <th key={tax.key+'-lapor'} className="border bg-blue-500 text-white px-1 py-1 text-center min-w-[90px]">Tgl Lapor<br/><span className="font-normal opacity-80">JT: tgl 5</span></th>
-                          </>
+                          <Fragment key={tax.key}>
+                            <th className="border bg-blue-500 text-white px-1 py-1 text-center min-w-[90px]">Tgl Kirim<br/><span className="font-normal opacity-80">JT: tgl 13</span></th>
+                            <th className="border bg-blue-500 text-white px-1 py-1 text-center min-w-[90px]">Tgl Bayar<br/><span className="font-normal opacity-80">{fmtJtBayar(tax.jtBayarType, filterMonth, filterYear)}</span></th>
+                            <th className="border bg-blue-500 text-white px-1 py-1 text-center min-w-[90px]">Tgl Lapor<br/><span className="font-normal opacity-80">{jtLaporLabel(tax.key)}</span></th>
+                          </Fragment>
                         ))}
                         <th className="border bg-violet-600 text-white px-1 py-1 text-center min-w-[90px]">Tgl Submit</th>
                         <th className="border bg-violet-600 text-white px-1 py-1 text-center min-w-[90px]">JT Report</th>
@@ -619,23 +634,24 @@ export default function StaffOutputMonitorPage({ user }) {
                               const tglLapor = sub?.tglLapor || null;
                               const grey = 'bg-gray-100 text-gray-300';
                               const jtBayarDate = getJtBayar(tax.jtBayarType, client.periodMonth, client.periodYear);
-                              const jtBayarStr = jtBayarDate ? jtBayarDate.toISOString().slice(0, 10) : null;
+                              const jtBayarStr = localKey(jtBayarDate);
+                              const jtLapor = jtLaporKey(tax.key, client.periodMonth, client.periodYear);
 
                               return (
-                                <>
-                                  <td key={tax.key+'-k'} className={`border px-1 py-1 text-center ${!hasTax ? grey : ''}`}>
+                                <Fragment key={tax.key}>
+                                  <td className={`border px-1 py-1 text-center ${!hasTax ? grey : ''}`}>
                                     {hasTax ? <DateCell value={client.tglKirimKlien} jt={client.jtKirimKlien} /> : <span className="text-gray-300">—</span>}
                                   </td>
-                                  <td key={tax.key+'-b'} className={`border px-1 py-1 text-center ${!hasTax ? grey : ''}`}>
+                                  <td className={`border px-1 py-1 text-center ${!hasTax ? grey : ''}`}>
                                     {hasTax ? <DateCell value={client.tglBayar} jt={jtBayarStr} /> : <span className="text-gray-300">—</span>}
                                   </td>
-                                  <td key={tax.key+'-l'} className={`border px-1 py-1 text-center ${!hasTax ? grey : ''}`}>
+                                  <td className={`border px-1 py-1 text-center ${!hasTax ? grey : ''}`}>
                                     {hasTax
-                                      ? <DateCell value={tglLapor} jt={client.jtLapor} />
+                                      ? <DateCell value={tglLapor} jt={jtLapor} />
                                       : <span className="text-gray-300">—</span>
                                     }
                                   </td>
-                                </>
+                                </Fragment>
                               );
                             })}
 
