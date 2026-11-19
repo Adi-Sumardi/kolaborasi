@@ -428,9 +428,51 @@ app.prepare().then(() => {
     }
   };
 
+  // Clock-out tertunda per user (lihat handler disconnect)
+  const CLOCKOUT_GRACE_MS = 10 * 60 * 1000;
+  const pendingClockOuts = new Map(); // userId -> { timer, disconnectedAt }
+
+  const scheduleClockOut = (userId, email) => {
+    if (pendingClockOuts.has(userId)) return;
+    const disconnectedAt = new Date();
+    const timer = setTimeout(async () => {
+      pendingClockOuts.delete(userId);
+      const room = io.sockets.adapter.rooms.get(`user:${userId}`);
+      if (room && room.size > 0) return; // sudah kembali tersambung
+      try {
+        const result = await dbPool.query(
+          `UPDATE work_sessions
+           SET clock_out = GREATEST($2::timestamptz, clock_in),
+               duration_minutes = EXTRACT(EPOCH FROM (GREATEST($2::timestamptz, clock_in) - clock_in)) / 60
+           WHERE user_id = $1 AND clock_out IS NULL RETURNING duration_minutes`,
+          [userId, disconnectedAt]
+        );
+        if (result.rows.length > 0) {
+          console.log(`⏰ ${email} auto clock-out (terputus > ${CLOCKOUT_GRACE_MS / 60000} menit)`);
+          updateActivity(userId, { workSessionActive: false });
+        }
+      } catch (err) {
+        console.error('[WorkSession] Auto clock-out error:', err.message);
+      }
+    }, CLOCKOUT_GRACE_MS);
+    timer.unref?.();
+    pendingClockOuts.set(userId, { timer, disconnectedAt });
+  };
+
+  const cancelClockOut = (userId) => {
+    const p = pendingClockOuts.get(userId);
+    if (p) {
+      clearTimeout(p.timer);
+      pendingClockOuts.delete(userId);
+    }
+  };
+
   // Socket.IO connection handler
   io.on('connection', (socket) => {
     console.log(`✅ User connected: ${socket.userEmail} (role: ${socket.userRole}, source: ${socket.source})`);
+
+    // Kembali tersambung dalam masa tenggang → sesi kerja berlanjut
+    cancelClockOut(socket.userId);
 
     // Join user's personal room
     socket.join(`user:${socket.userId}`);
@@ -883,22 +925,15 @@ app.prepare().then(() => {
         flushActivity().catch(() => {});
       }
 
-      // Auto clock-out if no more sockets for this user
+      // Auto clock-out bila tidak ada koneksi tersisa — dengan masa tenggang.
+      // Dulu clock-out langsung terjadi saat koneksi putus, sehingga refresh
+      // halaman, ganti jaringan, atau laptop tidur sebentar memecah satu hari
+      // kerja menjadi banyak sesi pendek dan karyawan ditanya "Mulai Bekerja"
+      // lagi. Sekarang: tunggu CLOCKOUT_GRACE_MS; bila kembali tersambung,
+      // sesi berlanjut. Bila tidak, clock-out dicatat pada saat terputus.
       const userRoom = io.sockets.adapter.rooms.get(`user:${socket.userId}`);
-      if (!userRoom || userRoom.size === 0) {
-        try {
-          const result = await dbPool.query(
-            `UPDATE work_sessions
-             SET clock_out = NOW(), duration_minutes = EXTRACT(EPOCH FROM (NOW() - clock_in)) / 60
-             WHERE user_id = $1 AND clock_out IS NULL RETURNING duration_minutes`,
-            [socket.userId]
-          );
-          if (result.rows.length > 0) {
-            console.log(`⏰ ${socket.userEmail} auto clock-out (disconnect, no remaining sockets)`);
-          }
-        } catch (err) {
-          console.error('[WorkSession] Auto clock-out error:', err.message);
-        }
+      if ((!userRoom || userRoom.size === 0) && ['karyawan', 'sdm'].includes(socket.userRole)) {
+        scheduleClockOut(socket.userId, socket.userEmail);
       }
     });
   });

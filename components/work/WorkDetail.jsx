@@ -376,9 +376,12 @@ export default function WorkDetail({ id, user, onNavigate }) {
         </div>
       </section>
 
-      <section className="mt-6 rounded-[14px] border border-border bg-card p-4">
-        <JobdeskComments user={user} jobdeskId={job.id} comments={comments} onCommentsChange={setComments} title="Diskusi pekerjaan" />
-      </section>
+      {/* Hanya atasan yang bisa berkomentar; tampilkan bila ada isi atau bisa diisi */}
+      {(isAdmin || comments.some((c) => !c.taskType)) && (
+        <section className="mt-6 rounded-[14px] border border-border bg-card p-4">
+          <JobdeskComments user={user} jobdeskId={job.id} comments={comments} onCommentsChange={setComments} title="Diskusi pekerjaan" />
+        </section>
+      )}
 
       <JobForm open={editing} onOpenChange={setEditing} user={user} job={job} onSaved={load} />
 

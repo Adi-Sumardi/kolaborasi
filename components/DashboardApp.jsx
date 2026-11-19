@@ -47,6 +47,10 @@ import WelcomeWorkModal from './WelcomeWorkModal';
 
 const WORKER_ROLES = ['karyawan', 'sdm'];
 
+// Pengingat otomatis menyimpan penanda anti-duplikat "[REM:…]" di pesan
+// (lihat lib/scheduler.js). Penanda itu bukan untuk dibaca pengguna.
+const cleanMessage = (msg) => String(msg || '').replace(/\s*\[REM:[^\]]*\]/g, '');
+
 const fmtTime = (d) => new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 
 function fmtElapsed(since) {
@@ -173,7 +177,7 @@ export default function DashboardApp({ setIsLoggedIn }) {
 
           socketInstance.on('notification', (notification) => {
             setNotifications(prev => [notification, ...prev]);
-            toast.info(notification.title, { description: notification.message });
+            toast.info(notification.title, { description: cleanMessage(notification.message) });
           });
 
           // Activity tracking for karyawan/sdm
@@ -423,7 +427,7 @@ export default function DashboardApp({ setIsLoggedIn }) {
                             <div className="mt-1 h-2 w-2 rounded-full bg-primary" />
                           )}
                         </div>
-                        <p className="mt-1 text-xs text-muted-foreground">{notif.message}</p>
+                        <p className="mt-1 text-xs text-muted-foreground">{cleanMessage(notif.message)}</p>
                         <p className="mt-1 text-xs text-muted-foreground">
                           {new Date(notif.createdAt).toLocaleString('id-ID')}
                         </p>
