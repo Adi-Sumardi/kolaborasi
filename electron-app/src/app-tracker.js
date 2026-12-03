@@ -5,6 +5,11 @@
 // SAMPLE_SEC detik sebagai JSON per baris. Modul ini merangkai sampel menjadi
 // segmen "app X dengan judul Y dari jam A sampai B", lalu mengirimnya ke server
 // tiap FLUSH_SEC detik. Waktu idle tidak dicatat sebagai pemakaian aplikasi.
+//
+// Sejak v1.7.0 waktu "tidak di depan PC" juga dikirim sebagai segmen ber-kind:
+//   idle   — tanpa keyboard/mouse >= IDLE_SEC (layar menyala atau mati sendiri)
+//   locked — layar dikunci (Win+L / Ctrl+Cmd+Q)
+//   sleep  — PC tidur/hibernate (event suspend, atau lompatan waktu besar)
 
 const { spawn } = require('child_process');
 const { powerMonitor } = require('electron');
@@ -91,6 +96,9 @@ let flushTimer = null;
 let sendFn = null;
 let onChangeFn = null;
 let current = null; // { app, title, start, last }
+let away = null; // { kind: 'idle'|'locked'|'sleep', start }
+let lastSampleAt = 0;
+const AWAY_CHUNK_MS = 3600 * 1000; // server menolak segmen > 1 jam
 let pending = [];
 let inFlight = false;
 
@@ -159,6 +167,46 @@ function closeCurrent(endMs) {
   current = null;
 }
 
+function pushPending(seg) {
+  pending.push(seg);
+  if (pending.length > MAX_PENDING) pending.splice(0, pending.length - MAX_PENDING);
+}
+
+function startAway(kind, startMs) {
+  if (away) {
+    if (away.kind === kind) return;
+    endAway(startMs);
+  }
+  closeCurrent(startMs);
+  away = { kind, start: startMs };
+  console.log(`[AppTracker] Mulai ${kind}`);
+}
+
+function endAway(endMs) {
+  if (!away) return;
+  const end = Math.max(away.start, endMs);
+  // Dipecah per jam supaya lolos validasi server (maks 1 jam per segmen)
+  for (let t = away.start; end - t >= 1000; t += AWAY_CHUNK_MS) {
+    const e = Math.min(end, t + AWAY_CHUNK_MS);
+    pushPending({
+      kind: away.kind,
+      app: '',
+      title: '',
+      startedAt: new Date(t).toISOString(),
+      endedAt: new Date(e).toISOString()
+    });
+  }
+  console.log(`[AppTracker] Selesai ${away.kind} (${Math.round((end - away.start) / 1000)} dtk)`);
+  away = null;
+}
+
+const onLock = () => startAway('locked', Date.now());
+// Setelah unlock/resume, jeda tanpa sampel sudah tercatat lewat event —
+// reset lastSampleAt supaya deteksi lompatan waktu tidak mencatatnya dua kali.
+const onUnlock = () => { lastSampleAt = Date.now(); if (away?.kind === 'locked') endAway(Date.now()); };
+const onSuspend = () => startAway('sleep', Date.now());
+const onResume = () => { lastSampleAt = Date.now(); if (away?.kind === 'sleep') endAway(Date.now()); };
+
 function handleSample(sample) {
   const now = Date.now();
   const idleSec = powerMonitor.getSystemIdleTime();
@@ -167,11 +215,27 @@ function handleSample(sample) {
   if (current && now - current.last > SAMPLE_SEC * 4000) {
     closeCurrent(current.last + SAMPLE_SEC * 1000);
   }
+  // Event suspend terlewat (mis. tutup laptop mendadak): jeda > 3 menit tanpa
+  // sampel dicatat sebagai tidur
+  if (lastSampleAt && now - lastSampleAt > 180000 && !(away && away.kind !== 'idle')) {
+    const from = lastSampleAt + SAMPLE_SEC * 1000;
+    startAway('sleep', from);
+    endAway(now);
+  }
+  lastSampleAt = now;
+
+  if (away && (away.kind === 'locked' || away.kind === 'sleep')) {
+    // Sampel yang datang > 1 menit setelah suspend berarti PC sudah bangun
+    // (jaga-jaga bila event resume tidak terkirim)
+    if (away.kind === 'sleep' && now - away.start > 60000) endAway(now);
+    else return;
+  }
 
   if (idleSec >= IDLE_SEC) {
-    if (current) closeCurrent(now - idleSec * 1000);
+    if (!away) startAway('idle', now - idleSec * 1000);
     return;
   }
+  if (away?.kind === 'idle') endAway(now - idleSec * 1000);
 
   const app = clean(sample.app, MAX_APP) || 'Tidak diketahui';
   const title = clean(sample.title, MAX_TITLE);
@@ -215,6 +279,12 @@ function start(send, onChange) {
   running = true;
   sendFn = send;
   onChangeFn = onChange || null;
+  away = null;
+  lastSampleAt = 0;
+  powerMonitor.on('lock-screen', onLock);
+  powerMonitor.on('unlock-screen', onUnlock);
+  powerMonitor.on('suspend', onSuspend);
+  powerMonitor.on('resume', onResume);
   startHelper();
   flushTimer = setInterval(flush, FLUSH_SEC * 1000);
   console.log('[AppTracker] Mulai mencatat aplikasi aktif');
@@ -225,6 +295,11 @@ function stop() {
   running = false;
   if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
   if (flushTimer) { clearInterval(flushTimer); flushTimer = null; }
+  powerMonitor.removeListener('lock-screen', onLock);
+  powerMonitor.removeListener('unlock-screen', onUnlock);
+  powerMonitor.removeListener('suspend', onSuspend);
+  powerMonitor.removeListener('resume', onResume);
+  endAway(Date.now());
   closeCurrent(Date.now());
   flush(); // usaha terakhir mengirim sisa data
   if (child) { child.kill(); child = null; }

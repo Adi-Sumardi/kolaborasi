@@ -1,4 +1,5 @@
 const { io } = require('socket.io-client');
+const { app } = require('electron');
 
 let socket = null;
 let onConfigCallback = null;
@@ -18,7 +19,7 @@ function connect(serverUrl, token) {
   }
 
   socket = io(serverUrl, {
-    auth: { token, source: 'desktop-agent' },
+    auth: { token, source: 'desktop-agent', version: app.getVersion() },
     path: '/socket.io/',
     reconnection: true,
     reconnectionAttempts: Infinity,

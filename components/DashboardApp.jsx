@@ -36,7 +36,7 @@ import ChatPage from './pages/ChatPage';
 import SettingsPage from './pages/SettingsPage';
 import EmployeeWarningPage from './pages/EmployeeWarningPage';
 import KPIPageV2 from './pages/KPIPageV2';
-import ScreenMonitorPage from './monitor/ScreenMonitorPage';
+import MonitorPage from './monitor/MonitorPage';
 import WorkHoursPage from './pages/WorkHoursPage';
 import RekapJobdeskPage from './pages/RekapJobdeskPage';
 import BillingPage from './billing/BillingPage';
@@ -315,7 +315,7 @@ export default function DashboardApp({ setIsLoggedIn }) {
       case 'billing': return <BillingPage user={user} />;
       case 'kpi': return <KPIPageV2 user={user} />;
       case 'work-hours': return <WorkHoursPage user={user} />;
-      case 'monitor': return <ScreenMonitorPage user={user} />;
+      case 'monitor': return <MonitorPage user={user} {...subProps} />;
       case 'employee-warnings': return <EmployeeWarningPage user={user} />;
       case 'chat': return <ChatPage user={user} socket={socket} />;
       case 'pengguna': return <PenggunaDivisiPage user={user} {...subProps} />;

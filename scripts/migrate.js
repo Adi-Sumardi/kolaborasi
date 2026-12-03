@@ -608,6 +608,19 @@ const migrations = [
   `ALTER TABLE billing_records ADD COLUMN IF NOT EXISTS invoice_pdf_url VARCHAR(500);`,
   `ALTER TABLE billing_records ADD COLUMN IF NOT EXISTS email_screenshot_url VARCHAR(500);`,
 
+  // Aktivitas PC (agent v1.7.0): segmen 'idle' | 'locked' | 'sleep' selain 'app'
+  `ALTER TABLE app_activity ADD COLUMN IF NOT EXISTS kind VARCHAR(12) NOT NULL DEFAULT 'app';`,
+  // Pengaturan kantor (JSON per kunci), mis. 'activity' = kategori aplikasi & situs
+  `CREATE TABLE IF NOT EXISTS app_settings (
+    key VARCHAR(60) PRIMARY KEY,
+    value JSONB NOT NULL,
+    updated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+  );`,
+  // Versi Desktop Agent terakhir yang tersambung (NULL = versi lama, sebelum 1.7.0)
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS agent_version VARCHAR(20);`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS agent_seen_at TIMESTAMP WITH TIME ZONE;`,
+
   // Generate monitor codes for existing users that don't have one
   `DO $$
   DECLARE

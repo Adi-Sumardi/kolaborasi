@@ -13,6 +13,7 @@ import { buildDashboard } from '@/lib/dashboard';
 import { listWork } from '@/lib/work';
 import { clientOverview, clientObligations, canSeeClient } from '@/lib/clients';
 import { taskDeadline, lateness } from '@/lib/task-deadline-rule';
+import { dayActivity, teamActivity, getActivitySettings, saveActivitySettings } from '@/lib/activity';
 import fs from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
@@ -6074,6 +6075,60 @@ async function handleGetDashboard(request) {
 // Ringkasan aplikasi yang dipakai karyawan pada satu hari (WIB).
 // Owner/Super Admin boleh melihat siapa saja; karyawan boleh melihat miliknya.
 // GET /api/monitor/app-activity?userId=...&date=YYYY-MM-DD
+// ---------- Aktivitas PC (lib/activity.js) ----------
+async function handleActivityDay(request) {
+  const user = verifyToken(request);
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const { searchParams } = new URL(request.url);
+  const userId = searchParams.get('userId') || user.userId;
+  const date = searchParams.get('date') || new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^[0-9a-f-]{36}$/i.test(userId)) {
+    return NextResponse.json({ error: 'Parameter tidak valid' }, { status: 400 });
+  }
+  // Karyawan boleh melihat miliknya sendiri; orang lain hanya Owner & Super Admin
+  if (user.userId !== userId && !hasPermission(user.role, ['super_admin', 'owner'])) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+  }
+  try {
+    return NextResponse.json(await dayActivity(userId, date));
+  } catch (error) {
+    console.error('Activity day error:', error);
+    return NextResponse.json({ error: 'Gagal memuat aktivitas' }, { status: 500 });
+  }
+}
+
+async function handleActivityTeam(request) {
+  const user = verifyToken(request);
+  if (!user || !hasPermission(user.role, ['super_admin', 'owner'])) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+  }
+  const { searchParams } = new URL(request.url);
+  try {
+    return NextResponse.json(await teamActivity(searchParams.get('range') || 'day', searchParams.get('date')));
+  } catch (error) {
+    console.error('Activity team error:', error);
+    return NextResponse.json({ error: 'Gagal memuat rekap' }, { status: 500 });
+  }
+}
+
+async function handleActivitySettings(request) {
+  const user = verifyToken(request);
+  if (!user || !hasPermission(user.role, ['super_admin', 'owner'])) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+  }
+  try {
+    if (request.method === 'PUT') {
+      const body = await request.json();
+      const saved = await saveActivitySettings(body, user.userId);
+      return NextResponse.json({ settings: saved });
+    }
+    return NextResponse.json({ settings: await getActivitySettings() });
+  } catch (error) {
+    console.error('Activity settings error:', error);
+    return NextResponse.json({ error: 'Gagal menyimpan pengaturan' }, { status: 500 });
+  }
+}
+
 async function handleGetAppActivity(request) {
   try {
     const user = verifyToken(request);
@@ -6099,19 +6154,19 @@ async function handleGetAppActivity(request) {
     const [apps, titles, timeline] = await Promise.all([
       query(
         `SELECT app_name, SUM(duration_sec)::int AS seconds
-         FROM app_activity WHERE user_id = $1 AND ${range}
+         FROM app_activity WHERE user_id = $1 AND ${range} AND kind = 'app'
          GROUP BY app_name ORDER BY seconds DESC`,
         [userId, date]
       ),
       query(
         `SELECT app_name, window_title, SUM(duration_sec)::int AS seconds
-         FROM app_activity WHERE user_id = $1 AND ${range} AND window_title <> ''
+         FROM app_activity WHERE user_id = $1 AND ${range} AND kind = 'app' AND window_title <> ''
          GROUP BY app_name, window_title ORDER BY seconds DESC LIMIT 300`,
         [userId, date]
       ),
       query(
         `SELECT app_name, started_at, ended_at
-         FROM app_activity WHERE user_id = $1 AND ${range}
+         FROM app_activity WHERE user_id = $1 AND ${range} AND kind = 'app'
          ORDER BY started_at ASC LIMIT 5000`,
         [userId, date]
       ),
@@ -7323,6 +7378,9 @@ export async function GET(request, { params }) {
     // Screen Monitoring
     if (path === 'monitor/sessions') return handleGetMonitorSessions(request);
     if (path === 'monitor/app-activity') return handleGetAppActivity(request);
+    if (path === 'activity/day') return handleActivityDay(request);
+    if (path === 'activity/team') return handleActivityTeam(request);
+    if (path === 'activity/settings') return handleActivitySettings(request);
     if (path === 'dashboard') return handleGetDashboard(request);
     if (path === 'work') return handleListWork(request);
 
@@ -7580,6 +7638,7 @@ export async function PUT(request, { params }) {
     if (path === 'work-sessions/clock-out') return handleClockOut(request);
 
     // Billing Records
+    if (path === 'activity/settings') return handleActivitySettings(request);
     if (path.match(/^billing\/[^/]+$/)) {
       const billingId = path.split('/')[1];
       return handleUpdateBillingRecord(request, billingId);

@@ -245,7 +245,7 @@ function rebuildTrayMenu() {
 
   // Transparansi untuk karyawan: tampilkan apa saja yang sedang dicatat
   if (appTracker.isRunning()) {
-    items.push({ label: 'Aplikasi aktif dicatat selama jam kerja', enabled: false });
+    items.push({ label: 'Aplikasi, tab aktif & waktu tidak di depan PC dicatat selama jam kerja', enabled: false });
   }
 
   // Baris status update — hanya satu baris aktif sesuai state saat ini
@@ -347,7 +347,7 @@ async function startAgent(token, user) {
         clockInNotified = true;
         new Notification({
           title: 'KKP Anwar KPI - Absensi',
-          body: 'Clock-in berhasil. Selama jam kerja, aplikasi yang Anda pakai dicatat dan layar dapat dilihat atasan sesuai kesepakatan.',
+          body: 'Clock-in berhasil. Selama jam kerja, aplikasi & tab browser yang aktif, waktu layar terkunci/PC tidur dicatat, dan layar dapat dilihat atasan sesuai kesepakatan.',
           silent: true
         }).show();
       }

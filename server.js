@@ -7,6 +7,7 @@ const jwt = require('jsonwebtoken');
 const helmet = require('helmet');
 const compression = require('compression');
 const { Pool } = require('pg');
+const { normalizeActivitySettings, isPrivateTitle } = require('./lib/activity-rules');
 const dbPool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
@@ -41,6 +42,19 @@ if (process.env.NODE_ENV === 'production' && process.env.JWT_SECRET.length < 32)
 // ===========================================
 // SERVER CONFIGURATION
 // ===========================================
+// Pengaturan Aktivitas PC (kata kunci judul pribadi), cache 60 detik
+let activitySettingsCache = { at: 0, value: normalizeActivitySettings(null) };
+async function getActivitySettings() {
+  if (Date.now() - activitySettingsCache.at < 60000) return activitySettingsCache.value;
+  try {
+    const r = await dbPool.query(`SELECT value FROM app_settings WHERE key = 'activity'`);
+    activitySettingsCache = { at: Date.now(), value: normalizeActivitySettings(r.rows[0]?.value) };
+  } catch {
+    activitySettingsCache.at = Date.now(); // tabel belum ada / DB sibuk: pakai yang lama
+  }
+  return activitySettingsCache.value;
+}
+
 const dev = process.env.NODE_ENV !== 'production';
 const hostname = process.env.HOST || '0.0.0.0';
 const port = parseInt(process.env.PORT, 10) || 3000;
@@ -209,6 +223,9 @@ app.prepare().then(() => {
       socket.userEmail = decoded.email;
       socket.userRole = decoded.role;
       socket.source = socket.handshake.auth.source || 'browser';
+      // Versi Desktop Agent (dikirim sejak v1.7.0; versi lama tidak mengirim)
+      const v = String(socket.handshake.auth.version || '');
+      socket.agentVersion = /^\d+\.\d+\.\d+$/.test(v) ? v : null;
       next();
     } catch (err) {
       console.error('Socket auth error:', err.message);
@@ -471,7 +488,11 @@ app.prepare().then(() => {
   io.on('connection', (socket) => {
     // Domain yang dipakai klien (untuk melacak agent yang masih ke domain lama)
     socket.viaHost = String(socket.handshake.headers['x-forwarded-host'] || socket.handshake.headers.host || '-').split(',')[0].trim();
-    console.log(`✅ User connected: ${socket.userEmail} (role: ${socket.userRole}, source: ${socket.source}, via: ${socket.viaHost})`);
+    console.log(`✅ User connected: ${socket.userEmail} (role: ${socket.userRole}, source: ${socket.source}${socket.agentVersion ? ` v${socket.agentVersion}` : ''}, via: ${socket.viaHost})`);
+    if (socket.source === 'desktop-agent') {
+      dbPool.query('UPDATE users SET agent_version = $1, agent_seen_at = NOW() WHERE id = $2', [socket.agentVersion, socket.userId])
+        .catch((err) => console.error('[Agent] Gagal mencatat versi:', err.message));
+    }
 
     // Kembali tersambung dalam masa tenggang → sesi kerja berlanjut
     cancelClockOut(socket.userId);
@@ -797,11 +818,12 @@ app.prepare().then(() => {
       if (socket.source !== 'desktop-agent' || !['karyawan', 'sdm'].includes(socket.userRole)) return;
       updateActivity(socket.userId, {
         currentApp: String(data?.app || '').slice(0, 120),
-        currentTitle: String(data?.title || '').slice(0, 300),
+        currentTitle: isPrivateTitle(data?.title, activitySettingsCache.value) ? '(pribadi)' : String(data?.title || '').slice(0, 300),
       });
     });
 
-    // Segmen pemakaian aplikasi dari Desktop Agent: [{app, title, startedAt, endedAt}]
+    // Segmen dari Desktop Agent: [{app, title, startedAt, endedAt, kind?}]
+    // kind (sejak v1.7.0): 'app' (bawaan) | 'idle' | 'locked' | 'sleep'
     socket.on('agent:app-activity', async (payload, ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
       if (socket.source !== 'desktop-agent' || !['karyawan', 'sdm'].includes(socket.userRole)) {
@@ -810,6 +832,7 @@ app.prepare().then(() => {
       const raw = Array.isArray(payload?.segments) ? payload.segments.slice(0, 500) : [];
       const now = Date.now();
       const rows = [];
+      const settings = await getActivitySettings();
       for (const s of raw) {
         const start = Date.parse(s?.startedAt);
         const end = Date.parse(s?.endedAt);
@@ -818,9 +841,14 @@ app.prepare().then(() => {
         if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
         if (end <= start || end - start > 3600 * 1000) continue;
         if (start < now - 3 * 86400 * 1000 || end > now + 5 * 60 * 1000) continue;
+        const kind = ['idle', 'locked', 'sleep'].includes(s.kind) ? s.kind : 'app';
+        let title = kind === 'app' ? String(s.title || '').slice(0, 300) : '';
+        // Judul perbankan/kesehatan tidak disimpan, hanya durasinya
+        if (title && isPrivateTitle(title, settings)) title = '(pribadi)';
         rows.push({
-          app: String(s.app || 'Tidak diketahui').slice(0, 120),
-          title: String(s.title || '').slice(0, 300),
+          kind,
+          app: kind === 'app' ? String(s.app || 'Tidak diketahui').slice(0, 120) : '',
+          title,
           start: new Date(start).toISOString(),
           end: new Date(end).toISOString(),
         });
@@ -829,10 +857,10 @@ app.prepare().then(() => {
 
       try {
         await dbPool.query(
-          `INSERT INTO app_activity (user_id, app_name, window_title, started_at, ended_at)
-           SELECT $1, a, t, s::timestamptz, e::timestamptz
-           FROM unnest($2::text[], $3::text[], $4::text[], $5::text[]) AS x(a, t, s, e)`,
-          [socket.userId, rows.map(r => r.app), rows.map(r => r.title), rows.map(r => r.start), rows.map(r => r.end)]
+          `INSERT INTO app_activity (user_id, app_name, window_title, started_at, ended_at, kind)
+           SELECT $1, a, t, s::timestamptz, e::timestamptz, k
+           FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[]) AS x(a, t, s, e, k)`,
+          [socket.userId, rows.map(r => r.app), rows.map(r => r.title), rows.map(r => r.start), rows.map(r => r.end), rows.map(r => r.kind)]
         );
         reply({ ok: true, saved: rows.length });
       } catch (err) {
