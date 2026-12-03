@@ -4838,6 +4838,15 @@ async function handleGetTaxMonitoringStats(request) {
 // WARNING LETTERS (SURAT TEGURAN)
 // ============================================
 
+// Kolom DATE dari pg menjadi Date tengah malam waktu server → kembalikan sebagai
+// 'YYYY-MM-DD' supaya tidak bergeser sehari di zona waktu lain.
+function dateOnly(v) {
+  if (!v) return null;
+  if (typeof v === 'string') return v.slice(0, 10);
+  const d = new Date(v);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 async function handleGetWarningLetters(request) {
   try {
     const user = verifyToken(request);
@@ -4894,10 +4903,10 @@ async function handleGetWarningLetters(request) {
         clientNpwp: wl.client_npwp,
         jobdeskId: wl.jobdesk_id,
         jobdeskTitle: wl.jobdesk_title,
-        letterDate: wl.letter_date,
+        letterDate: dateOnly(wl.letter_date),
         letterNumber: wl.letter_number,
         description: wl.description,
-        fineAmount: wl.fine_amount,
+        fineAmount: wl.fine_amount == null ? 0 : Number(wl.fine_amount),
         fineUpdatedAt: wl.fine_updated_at,
         fineUpdateStatus: wl.fine_update_status,
         handledBy: wl.handled_by,
@@ -5072,19 +5081,19 @@ async function handleGetSp2dkNotices(request) {
         clientId: sp.client_id,
         clientName: sp.client_name,
         clientNpwp: sp.client_npwp,
-        letterDate: sp.letter_date,
+        letterDate: dateOnly(sp.letter_date),
         letterNumber: sp.letter_number,
         description: sp.description,
-        deadline: sp.deadline,
-        isOverdue: sp.status !== 'completed' && new Date(sp.deadline) < today,
-        responseDate: sp.response_date,
+        deadline: dateOnly(sp.deadline),
+        isOverdue: sp.status !== 'responded' && new Date(sp.deadline) < today,
+        responseDate: dateOnly(sp.response_date),
         status: sp.status,
         handledBy: sp.handled_by,
         handledByName: sp.handled_by_name,
         jobdeskId: sp.jobdesk_id,
         jobdeskTitle: sp.jobdesk_title,
         errorType: sp.error_type || 'unconfirmed',
-        penaltyPoints: parseFloat(sp.penalty_points) || 5,
+        penaltyPoints: sp.penalty_points == null ? 5 : parseFloat(sp.penalty_points),
         confirmedBy: sp.confirmed_by,
         confirmedByName: sp.confirmed_by_name,
         confirmedAt: sp.confirmed_at,
@@ -5112,15 +5121,12 @@ async function handleCreateSp2dkNotice(request) {
       return NextResponse.json({ error: 'Client ID and letter date are required' }, { status: 400 });
     }
 
-    // Calculate deadline (14 days from letter date)
-    const deadline = new Date(letterDate);
-    deadline.setDate(deadline.getDate() + 14);
-
+    // Batas tanggapan: 14 hari dari tanggal surat (dihitung di DB, tanpa geser zona waktu)
     const result = await query(
       `INSERT INTO sp2dk_notices (client_id, letter_date, letter_number, description, deadline, handled_by, jobdesk_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       VALUES ($1, $2::date, $3, $4, $2::date + 14, $5, $6)
        RETURNING *`,
-      [clientId, letterDate, letterNumber || null, description || null, deadline, user.userId, jobdeskId || null]
+      [clientId, letterDate, letterNumber || null, description || null, user.userId, jobdeskId || null]
     );
 
     return NextResponse.json({
@@ -5143,12 +5149,12 @@ async function handleUpdateSp2dkNotice(request, noticeId) {
     const body = await request.json();
     const { clientId, letterDate, letterNumber, description, deadline, responseDate, status, jobdeskId, errorType, penaltyPoints, confirmationNotes } = body;
 
-    // If letterDate changes, recalculate deadline
+    // If letterDate changes, recalculate deadline (YYYY-MM-DD + 14 hari, aman zona waktu)
     let newDeadline = deadline;
     if (letterDate && !deadline) {
-      const dl = new Date(letterDate);
-      dl.setDate(dl.getDate() + 14);
-      newDeadline = dl;
+      const dl = new Date(`${String(letterDate).slice(0, 10)}T00:00:00Z`);
+      dl.setUTCDate(dl.getUTCDate() + 14);
+      newDeadline = dl.toISOString().slice(0, 10);
     }
 
     // Determine penalty points based on error type
@@ -6802,17 +6808,27 @@ async function handleGetBillingRecords(request) {
         br.payment_due_date::text AS payment_due_date,
         br.payment_received_date::text AS payment_received_date,
         br.amount, br.invoice_number, br.status, br.notes,
+        br.invoice_pdf_url, br.email_screenshot_url,
         br.created_by, br.updated_by, br.created_at, br.updated_at,
         c.name AS client_name, c.npwp AS client_npwp, c.group_name,
         u_created.name AS created_by_name,
         u_updated.name AS updated_by_name,
-        ca.user_id AS pic_id, u_pic.name AS pic_name
+        pic.id AS pic_id, pic.name AS pic_name
       FROM billing_records br
       LEFT JOIN clients c ON br.client_id = c.id
       LEFT JOIN users u_created ON br.created_by = u_created.id
       LEFT JOIN users u_updated ON br.updated_by = u_updated.id
-      LEFT JOIN client_assignments ca ON c.id = ca.client_id AND ca.is_primary = true
-      LEFT JOIN users u_pic ON ca.user_id = u_pic.id
+      -- PIC: penugasan utama klien; bila kosong, penanggung jawab pekerjaan terbaru klien itu
+      LEFT JOIN LATERAL (
+        SELECT u.id, u.name FROM (
+          SELECT ca.user_id, 0 AS pri, ca.assigned_at AS t FROM client_assignments ca
+           WHERE ca.client_id = br.client_id AND ca.is_primary = true
+          UNION ALL
+          SELECT ja.user_id, 1, j.created_at FROM jobdesks j JOIN jobdesk_assignments ja ON ja.jobdesk_id = j.id
+           WHERE j.client_id = br.client_id
+        ) x JOIN users u ON u.id = x.user_id
+        ORDER BY x.pri, x.t DESC NULLS LAST LIMIT 1
+      ) pic ON true
       ${whereClause}
       ORDER BY br.period_year DESC, br.period_month DESC, c.name ASC
     `, values);
@@ -6832,7 +6848,9 @@ async function handleCreateBillingRecord(request) {
     }
 
     const body = await request.json();
-    const { clientId, periodMonth, periodYear, jobdeskId, amount, invoiceNumber, notes } = body;
+    const { clientId, jobdeskId, amount, invoiceNumber, notes } = body;
+    const periodMonth = parseInt(body.periodMonth);
+    const periodYear = parseInt(body.periodYear);
 
     if (!clientId || !periodMonth || !periodYear) {
       return NextResponse.json({ error: 'clientId, periodMonth, periodYear required' }, { status: 400 });
@@ -6871,6 +6889,39 @@ async function handleCreateBillingRecord(request) {
   }
 }
 
+// Buat record billing (status 'Belum dikirim') untuk semua klien aktif pada satu
+// periode. Klien yang sudah punya record periode itu dilewati.
+async function handleBulkCreateBillingRecords(request) {
+  try {
+    const authUser = verifyToken(request);
+    if (!authUser || !hasPermission(authUser.role, ['super_admin', 'owner', 'pengurus'])) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
+    }
+    const body = await request.json();
+    const periodMonth = parseInt(body.periodMonth);
+    const periodYear = parseInt(body.periodYear);
+    if (!(periodMonth >= 1 && periodMonth <= 12) || !(periodYear >= 2000)) {
+      return NextResponse.json({ error: 'Periode tidak valid' }, { status: 400 });
+    }
+    const nextMonth = periodMonth === 12 ? 1 : periodMonth + 1;
+    const nextYear = periodMonth === 12 ? periodYear + 1 : periodYear;
+    const mm = String(nextMonth).padStart(2, '0');
+    const result = await query(`
+      INSERT INTO billing_records
+        (client_id, period_month, period_year, billing_due_date, payment_due_date, created_by, updated_by)
+      SELECT c.id, $1, $2, $3::date, $4::date, $5, $5
+        FROM clients c
+       WHERE c.is_active = true
+      ON CONFLICT (client_id, period_month, period_year) DO NOTHING
+      RETURNING id
+    `, [periodMonth, periodYear, `${nextYear}-${mm}-13`, `${nextYear}-${mm}-20`, authUser.userId]);
+    return NextResponse.json({ created: result.rowCount });
+  } catch (error) {
+    console.error('Bulk create billing error:', error);
+    return NextResponse.json({ error: 'Gagal membuat billing' }, { status: 500 });
+  }
+}
+
 async function handleUpdateBillingRecord(request, id) {
   try {
     const authUser = verifyToken(request);
@@ -6881,21 +6932,22 @@ async function handleUpdateBillingRecord(request, id) {
     const body = await request.json();
     const { billingSentDate, paymentReceivedDate, amount, invoiceNumber, status, notes } = body;
 
-    // Determine status automatically if not provided
-    let computedStatus = status;
-    if (!computedStatus) {
-      if (paymentReceivedDate) computedStatus = 'paid';
-      else if (billingSentDate) computedStatus = 'sent';
-      else computedStatus = 'pending';
-    }
+    // Status mengikuti tanggal SETELAH update (dulu: ubah nominal saja → status
+    // kembali 'pending' walau sudah lunas). clearSent/clearPaid mengosongkan tanggal.
+    const clearSent = body.clearSent === true;
+    const clearPaid = body.clearPaid === true;
+    const computedStatus = ['pending', 'sent', 'paid'].includes(status) ? status : null;
 
     const result = await query(`
       UPDATE billing_records SET
-        billing_sent_date = COALESCE($1, billing_sent_date),
-        payment_received_date = COALESCE($2, payment_received_date),
+        billing_sent_date = CASE WHEN $9 THEN NULL ELSE COALESCE($1::date, billing_sent_date) END,
+        payment_received_date = CASE WHEN $10 THEN NULL ELSE COALESCE($2::date, payment_received_date) END,
         amount = COALESCE($3, amount),
         invoice_number = COALESCE($4, invoice_number),
-        status = $5,
+        status = COALESCE($5, CASE
+          WHEN NOT $10 AND COALESCE($2::date, payment_received_date) IS NOT NULL THEN 'paid'
+          WHEN NOT $9 AND COALESCE($1::date, billing_sent_date) IS NOT NULL THEN 'sent'
+          ELSE 'pending' END),
         notes = COALESCE($6, notes),
         updated_by = $7,
         updated_at = NOW()
@@ -6906,8 +6958,9 @@ async function handleUpdateBillingRecord(request, id) {
         billing_sent_date::text AS billing_sent_date,
         payment_due_date::text AS payment_due_date,
         payment_received_date::text AS payment_received_date,
-        amount, invoice_number, status, notes, created_by, updated_by, created_at, updated_at
-    `, [billingSentDate || null, paymentReceivedDate || null, amount || null, invoiceNumber || null, computedStatus, notes || null, authUser.userId, id]);
+        amount, invoice_number, status, notes, invoice_pdf_url, email_screenshot_url,
+        created_by, updated_by, created_at, updated_at
+    `, [billingSentDate || null, paymentReceivedDate || null, amount || null, invoiceNumber || null, computedStatus, notes || null, authUser.userId, id, clearSent, clearPaid]);
 
     if (result.rows.length === 0) {
       return NextResponse.json({ error: 'Billing record not found' }, { status: 404 });
@@ -7392,6 +7445,7 @@ export async function POST(request, { params }) {
 
     // Billing Records
     if (path === 'billing') return handleCreateBillingRecord(request);
+    if (path === 'billing/bulk') return handleBulkCreateBillingRecords(request);
     // Upload invoice PDF / screenshot email — dikirim client sebagai POST multipart
     if (path.match(/^billing\/[^/]+\/upload$/)) {
       const billingId = path.split('/')[1];
