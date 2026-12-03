@@ -9,7 +9,7 @@
 # dan source electron-app (tidak dibutuhkan server).
 set -euo pipefail
 
-SERVER="${DEPLOY_SERVER:-rek-ai@103.126.116.126}"
+SERVER="${DEPLOY_SERVER:-root@kkpanwar}"   # server kantor, lewat Tailscale SSH
 APP_DIR="/var/www/kolaborasi"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -50,5 +50,5 @@ if [ "${DRY_RUN:-0}" = "1" ]; then
 fi
 
 echo "Deploy $BRANCH @ $COMMIT → $SERVER:$APP_DIR"
-rsync "${RSYNC_FLAGS[@]}" ./ "$SERVER:$APP_DIR/"
-ssh "$SERVER" "echo '$BRANCH@$COMMIT $(date -u +%FT%TZ)' > $APP_DIR/DEPLOYED_VERSION && bash $APP_DIR/update.sh"
+rsync "${RSYNC_FLAGS[@]}" --partial --timeout=120 -e "ssh -o ServerAliveInterval=15" ./ "$SERVER:$APP_DIR/"
+ssh -o ServerAliveInterval=15 "$SERVER" "echo '$BRANCH@$COMMIT $(date -u +%FT%TZ)' > $APP_DIR/DEPLOYED_VERSION && bash $APP_DIR/update.sh"
