@@ -33,7 +33,11 @@ if (!gotLock) {
 // --- Server URL ---
 
 // Default server URL — change this before building for production
-const DEFAULT_SERVER_URL = 'https://kolaborasi.adilabs.id';
+// Sejak v1.6.0 aplikasi pindah ke server kantor (kolaborasi.msarconsulting.com).
+const DEFAULT_SERVER_URL = 'https://kolaborasi.msarconsulting.com';
+
+// Alamat lama yang otomatis dipindah ke alamat baru bila tersimpan di store
+const RETIRED_SERVER_URLS = ['https://kolaborasi.adilabs.id', 'http://kolaborasi.adilabs.id'];
 
 async function getServerUrl() {
   // 1. Environment variable (for dev override)
@@ -44,6 +48,12 @@ async function getServerUrl() {
   // 2. Stored URL from previous session (user changed it)
   try {
     const stored = store.get('serverUrl');
+    // Alamat server lama dipensiunkan → pindahkan otomatis ke alamat baru
+    if (stored && RETIRED_SERVER_URLS.includes(String(stored).replace(/\/+$/, ''))) {
+      console.log(`[Main] Server lama ${stored} → ${DEFAULT_SERVER_URL}`);
+      store.set('serverUrl', DEFAULT_SERVER_URL);
+      return DEFAULT_SERVER_URL;
+    }
     if (stored) return stored;
   } catch (e) {
     console.log('[Main] Store read error, clearing:', e.message);

@@ -15,17 +15,27 @@
 set -e
 
 PLATFORM="${1:-mac}"
-SSH_HOST="${SSH_HOST:?Set SSH_HOST, contoh: collab-app@kolaborasi.adilabs.id}"
+SSH_HOST="${SSH_HOST:?Set SSH_HOST, contoh: root@kkpanwar (server kantor, lewat Tailscale)}"
 SSH_PATH="${SSH_PATH:-/var/www/kolaborasi/public/downloads}"
 
 cd "$(dirname "$0")/.."
 
+# Windows dibangun dari Mac: paksa x64 (PC kantor x64; tanpa --x64 hasilnya
+# ikut arsitektur Mac = arm64 dan tidak jalan di PC kantor) dan sertakan biner
+# sharp untuk win32-x64 — tanpa itu sharp gagal dimuat di Windows dan
+# penggabungan multi-monitor diam-diam jatuh ke satu layar.
+prepare_win() {
+  local v
+  v=$(node -p "require('sharp/package.json').version")
+  npm install --no-save --force --no-audit --no-fund "@img/sharp-win32-x64@$v"
+}
+
 echo "=== [1/3] Build ($PLATFORM) ==="
 case "$PLATFORM" in
   mac)   npx electron-builder --mac ;;
-  win)   npx electron-builder --win ;;
+  win)   prepare_win; npx electron-builder --win --x64 ;;
   linux) npx electron-builder --linux ;;
-  all)   npx electron-builder --mac --win --linux ;;
+  all)   prepare_win; npx electron-builder --mac; npx electron-builder --win --x64; npx electron-builder --linux ;;
   *) echo "Platform tidak dikenal: $PLATFORM (pakai: mac|win|linux|all)"; exit 1 ;;
 esac
 
