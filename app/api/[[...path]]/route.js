@@ -5836,9 +5836,18 @@ async function handleGetDesktopDownload(request) {
       // downloads dir doesn't exist yet
     }
 
-    const winFile = files.find(f => f.endsWith('.exe'));
-    const macFile = files.find(f => f.endsWith('.dmg'));
-    const linuxFile = files.find(f => f.endsWith('.AppImage'));
+    // Ambil versi TERTINGGI per platform. Dulu memakai file pertama menurut
+    // abjad, sehingga installer lama (1.5.1) tetap ditawarkan walau 1.6.0 ada.
+    const versionOf = (f) => (f.match(/(\d+)\.(\d+)\.(\d+)/) || [0, 0, 0, 0]).slice(1).map(Number);
+    const newest = (ext) => files
+      .filter(f => f.endsWith(ext))
+      .sort((a, b) => {
+        const [x, y] = [versionOf(a), versionOf(b)];
+        return (y[0] - x[0]) || (y[1] - x[1]) || (y[2] - x[2]);
+      })[0];
+    const winFile = newest('.exe');
+    const macFile = newest('.dmg');
+    const linuxFile = newest('.AppImage');
 
     // If specific file requested via ?platform=
     const url = new URL(request.url);
