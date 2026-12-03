@@ -469,7 +469,9 @@ app.prepare().then(() => {
 
   // Socket.IO connection handler
   io.on('connection', (socket) => {
-    console.log(`✅ User connected: ${socket.userEmail} (role: ${socket.userRole}, source: ${socket.source})`);
+    // Domain yang dipakai klien (untuk melacak agent yang masih ke domain lama)
+    socket.viaHost = String(socket.handshake.headers['x-forwarded-host'] || socket.handshake.headers.host || '-').split(',')[0].trim();
+    console.log(`✅ User connected: ${socket.userEmail} (role: ${socket.userRole}, source: ${socket.source}, via: ${socket.viaHost})`);
 
     // Kembali tersambung dalam masa tenggang → sesi kerja berlanjut
     cancelClockOut(socket.userId);
@@ -871,7 +873,7 @@ app.prepare().then(() => {
 
     // Disconnect
     socket.on('disconnect', async () => {
-      console.log(`❌ User disconnected: ${socket.userEmail} (source: ${socket.source})`);
+      console.log(`❌ User disconnected: ${socket.userEmail} (source: ${socket.source}, via: ${socket.viaHost})`);
 
       agentFrameCounts.delete(socket.id);
 
