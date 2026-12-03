@@ -961,7 +961,9 @@ app.prepare().then(() => {
       console.error(err);
       process.exit(1);
     })
-    .listen(port, () => {
+    // Ikat ke HOST (mis. 127.0.0.1 di belakang nginx). Dulu hostname hanya
+    // dicetak di log, server tetap mendengarkan di semua antarmuka.
+    .listen(port, hostname, () => {
       console.log(`> Ready on http://${hostname}:${port}`);
       console.log(`> Socket.io enabled on port ${port}`);
     });
