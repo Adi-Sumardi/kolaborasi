@@ -941,12 +941,19 @@ app.prepare().then(() => {
   // Make io accessible globally
   global.io = io;
 
-  // Start cron scheduler (deadline reminders)
-  try {
-    const { startScheduler } = require('./lib/scheduler');
-    startScheduler();
-  } catch (err) {
-    console.error('[Scheduler] Failed to start:', err);
+  // Start cron scheduler (deadline reminders).
+  // DISABLE_SCHEDULER=1 mematikannya — dipakai saat server baru disiapkan
+  // berdampingan dengan server lama (migrasi), agar pengingat & push
+  // notification tidak terkirim dua kali ke karyawan yang sama.
+  if (process.env.DISABLE_SCHEDULER === '1') {
+    console.log('[Scheduler] Dimatikan (DISABLE_SCHEDULER=1)');
+  } else {
+    try {
+      const { startScheduler } = require('./lib/scheduler');
+      startScheduler();
+    } catch (err) {
+      console.error('[Scheduler] Failed to start:', err);
+    }
   }
 
   server
